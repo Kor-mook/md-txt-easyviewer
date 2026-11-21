@@ -18,9 +18,19 @@ $versionSource = Join-Path $IntermediateOutput 'VersionInfo.cs'
 [IO.File]::WriteAllText($versionSource, ('[assembly: System.Reflection.AssemblyFileVersion("'+$version+'")]'), [Text.UTF8Encoding]::new($false))
 $viewerManifest = Join-Path $source 'viewer.manifest'
 $startupScript = Join-Path $source 'desktop-startup.js'
-& $compiler /nologo /target:winexe "/win32manifest:$viewerManifest" "/resource:$startupScript,desktop-startup.js" "/win32icon:$icon" "/out:$viewerOutput\MarkdownViewer.exe" /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll /reference:System.Data.dll (Join-Path $source 'MarkdownViewer.cs') (Join-Path $source 'DocumentStore.cs') (Join-Path $source 'WorkspaceApi.cs') (Join-Path $source 'ViewerFrame.cs') (Join-Path $source 'ViewerCaption.cs') $versionSource
+$gac = Join-Path $env:WINDIR 'Microsoft.NET\assembly\GAC_MSIL'
+$shareReferences = foreach ($assembly in 'System.Runtime.WindowsRuntime','System.Runtime','System.Runtime.InteropServices.WindowsRuntime') {
+    $dll = Get-ChildItem -LiteralPath (Join-Path $gac $assembly) -Recurse -Filter "$assembly.dll" -File | Select-Object -First 1
+    if (-not $dll) { throw "Missing .NET Framework assembly $assembly" }
+    "/reference:$($dll.FullName)"
+}
+$metadata = Join-Path $env:WINDIR 'System32\WinMetadata'
+$shareReferences += foreach ($namespace in 'ApplicationModel','Storage','Foundation','Services') {
+    "/reference:$metadata\Windows.$namespace.winmd"
+}
+& $compiler /nologo /target:winexe $shareReferences "/win32manifest:$viewerManifest" "/resource:$startupScript,desktop-startup.js" "/win32icon:$icon" "/out:$viewerOutput\MarkdownViewer.exe" /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll /reference:System.Data.dll (Join-Path $source 'MarkdownViewer.cs') (Join-Path $source 'DocumentStore.cs') (Join-Path $source 'WorkspaceApi.cs') (Join-Path $source 'StoreUpdates.cs') (Join-Path $source 'FileSharing.cs') (Join-Path $source 'ViewerFrame.cs') (Join-Path $source 'ViewerCaption.cs') $versionSource
 if ($LASTEXITCODE -ne 0) { throw 'Viewer compilation failed.' }
-foreach ($name in @('index.html','math-renderer.js','document-format.js','inline-editor.js','workspace.js','workspace.css')) { Copy-Item -LiteralPath (Join-Path $source $name) -Destination $viewerOutput -Force }
+foreach ($name in @('index.html','math-renderer.js','document-format.js','inline-editor.js','workspace.js','outline.js','workspace.css')) { Copy-Item -LiteralPath (Join-Path $source $name) -Destination $viewerOutput -Force }
 Copy-Item -LiteralPath $icon -Destination $viewerOutput -Force
 Copy-Item -LiteralPath (Join-Path $project 'USER_GUIDE.md'),(Join-Path $project '사용법.txt') -Destination $viewerOutput -Force
 Get-ChildItem -LiteralPath (Join-Path $source 'locales') -Filter '*.json' -File | Copy-Item -Destination (Join-Path $viewerOutput 'locales') -Force

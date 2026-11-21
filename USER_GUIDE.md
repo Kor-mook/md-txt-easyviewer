@@ -5,10 +5,10 @@ MD/TXT EasyViewer opens Markdown and text files on Windows. Microsoft Edge is re
 1. Launch the app to browse the desktop, or open an MD or TXT file with it. Its folder appears in the sidebar.
 2. Select folders and files in the sidebar; select `..` to move to the parent folder. The search box finds Markdown and TXT files by name across the Windows Search index. Clear the search to return to the folder list.
 3. Use the sidebar button to collapse or expand it. Hover at the left edge for a temporary peek, or drag the sidebar border to change its width. The collapsed state is saved.
-4. Use the **external editor icon** beside Reading mode to choose an external editor. You can remember a detected editor as the default. Changes saved in the editor are checked approximately every two seconds while the document is visible.
-5. Tabs are enabled by default for new users. A regular file click replaces the current tab; Ctrl-click, middle-click, or the file context menu opens another tab. Opening a document already in a tab switches to it.
+4. Use the **document menu** beside Reading mode to choose an external editor. Add or remove applications in Settings → External editors. Changes saved in the editor are checked approximately every two seconds while the document is visible.
+5. Tabs are enabled by default for new users. A regular file click replaces the current tab; Ctrl-click or middle-click opens another tab. Opening a document already in a tab switches to it.
 6. Use the top arrows or mouse side buttons to navigate document history. Over the sidebar, the mouse side buttons navigate folder history.
-7. Use the zoom controls or Ctrl+mouse wheel to resize document text. Use Print or Ctrl+P to print the document.
+7. Use the zoom controls or Ctrl+mouse wheel to resize document text. Click the percentage to enter 70–200, then press Enter. Reset returns to 100%. Open the document menu for Print and Share file, or use Ctrl+P to print.
 8. Settings contain language, dark mode, tabs, search, editor choices, and a replayable introduction. English is the default; Korean is also available.
 
 The viewer supports a subset of Markdown and LaTeX-style math, including `$x^2$`, `$$...$$`, fractions, matrices, and aligned equations. Unsupported equations remain visible as source. Local documents are served to the Edge app window over a loopback HTTP connection.
@@ -21,12 +21,19 @@ Files opened while the primary app is running appear as tabs. Save before draggi
 
 Install and update through [Microsoft Store](https://apps.microsoft.com/detail/9NH6VL2C69ZL); uninstall through Windows Apps settings. Close and save documents before updating or removing the app.
 
-Settings → About this app shows the installed version. Local development builds are labeled separately. Check for updates in Microsoft Store opens this app’s Store page; check update availability there. If Store launch fails, use the website link. This button does not query or install updates itself.
+Settings shows the build number. When a newer Store release is available, click the one-time notification or the update link beside the build to open the Store page.
 
 ## TXT and Markdown files
 
 TXT files display and edit their contents as plain text.
 
 Click the text to edit it in place. In an empty Markdown block, type `/` and search for text, a heading, a list or a table. Click a result or use ↑/↓ and Enter. Esc cancels the search. You can also type `#` followed by Space for a heading. Click a table cell to edit its value and use Tab to move to the next cell. TXT files accept ordinary text, including literal slashes. Ctrl+S saves your changes.
+
+In Markdown, Ctrl+V keeps supported formatting from the clipboard, including headings, lists, tables, links and inline colors. Ctrl+Shift+V pastes only the text once. In Settings, choose **Paste plain text by default in Markdown** to make this your default. TXT always uses plain text. Markdown stores styles such as font colors as inline HTML blocks. Double-click a displayed equation to edit its LaTeX.
+
+Select text in Markdown to show the floating formatting menu. Choose a font, or enter a size in points and press Enter. **B** and *I* toggle bold and italic. After selecting text with the keyboard, Alt+F10 focuses the menu. Use `/` on an empty line for headings.
+
+Click the highlighter to reuse its last color, or open its arrow for other colors. The pt list offers preset sizes. More (···) includes text color, strikethrough, links, clear formatting, and paragraph writing direction (automatic, left to right, right to left, or vertical).
+To reuse the formatting you applied to one selection, select other text and press F4 or choose **Apply last formatting** at the top of More. The current window remembers the combination. Link destinations are excluded.
 
 Equations support `$...$`, `$$...$$`, `\(...\)` and `\[...\]`, including multiline display equations. Use `$I_{E1}$` for subscripts. Supported TeX is rendered as MathML; unsupported or malformed equations remain visible as source. Raw HTML is shown as text, not executed.

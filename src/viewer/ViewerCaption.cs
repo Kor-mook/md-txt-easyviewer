@@ -16,6 +16,8 @@ static partial class MarkdownViewer {
         delegate void LocationHandler(IntPtr hook, uint kind, IntPtr window, int obj, int child, uint thread, uint time);
         [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out Rect value, int size);
         [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr wParam, IntPtr lParam, uint flags, uint timeout, out IntPtr result);
+        [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string className, string title);
+        [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out Rect bounds);
         [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
         [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr window);
         [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr window);
@@ -31,10 +33,9 @@ static partial class MarkdownViewer {
         readonly IntPtr browser;
         readonly Icon appIcon;
         int dpi, hover = -1;
-        bool maximized, active;
+        bool maximized;
         Rectangle childBounds;
-        bool measuredMaximized;
-        int captionHeight, measuredAt, measuredDpi;
+        int captionHeight;
 
         ViewerCaption(IntPtr browser) {
             this.browser = browser;
@@ -44,6 +45,7 @@ static partial class MarkdownViewer {
             StartPosition = FormStartPosition.Manual;
             AutoScaleMode = AutoScaleMode.None;
             ShowInTaskbar = false;
+            SetStyle(ControlStyles.Opaque, true);
             DoubleBuffered = true;
             AccessibleRole = AccessibleRole.None;
         }
@@ -62,6 +64,7 @@ static partial class MarkdownViewer {
             SetLayeredWindowAttributes(Handle, 0, 255, 2);
         }
         protected override void Dispose(bool disposing) {
+            if (disposing && fileSharing != null) { fileSharing.Dispose(); fileSharing = null; }
             if (disposing && appIcon != null) appIcon.Dispose();
             base.Dispose(disposing);
         }
@@ -76,51 +79,55 @@ static partial class MarkdownViewer {
                 ? -1 : hit.ToInt32();
         }
 
-        int MeasureCaption(Rectangle frame) {
+        int? MeasureCaption(Rectangle frame) {
+            // The document surface and its parent move together even while Edge is
+            // activating. Read their actual boundary without relying on input focus.
+            IntPtr view = IntPtr.Zero;
+            int middleX = frame.Left + frame.Width / 2;
+            int maxHeight = ScalePixels(49);
+            while ((view = FindWindowEx(browser, view, "Chrome_RenderWidgetHostHWND", null)) != IntPtr.Zero) {
+                Rect content;
+                if (!IsWindowVisible(view) || !GetWindowRect(view, out content) ||
+                    content.Left > middleX || content.Right <= middleX || content.Bottom <= frame.Top + maxHeight) continue;
+                int height = content.Top - frame.Top;
+                if (height >= ScalePixels(14) && height <= maxHeight) return height;
+                if (Math.Abs(height) <= 1 && frame.Contains(Screen.FromHandle(browser).Bounds)) return 0;
+            }
+
+            // Some Edge layouts do not expose a document HWND. An inconclusive
+            // hit test (including a timeout) must preserve the last valid caption.
             const int Client = 1, Caption = 2;
-            int x = frame.Left + frame.Width / 2;
-            int top = ScalePixels(14), bottom = ScalePixels(49);
-            if (HitTest(x, frame.Top + top) != Caption || HitTest(x, frame.Top + bottom) != Client) return 0;
+            int top = ScalePixels(14), bottom = maxHeight;
+            int first = HitTest(middleX, frame.Top + top);
+            if (first == Client && frame.Contains(Screen.FromHandle(browser).Bounds)) return 0;
+            if (first != Caption || HitTest(middleX, frame.Top + bottom) != Client) return null;
             while (bottom - top > 1) {
                 int middle = (top + bottom) / 2;
-                int hit = HitTest(x, frame.Top + middle);
+                int hit = HitTest(middleX, frame.Top + middle);
                 if (hit == Caption) top = middle;
                 else if (hit == Client) bottom = middle;
-                else return 0;
+                else return null;
             }
             return bottom;
         }
 
-        bool TryGetStrip(bool zoomed, out Rectangle strip) {
-            strip = Rectangle.Empty;
-            if (IsIconic(browser) || !IsWindowVisible(browser) || SystemInformation.HighContrast) return false;
-            Rect bounds;
-            if (DwmGetWindowAttribute(browser, ExtendedFrameBounds, out bounds, 16) != 0) return false;
-            var frame = Rectangle.FromLTRB(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom);
-            // Ask the browser where its caption ends. This also detects fullscreen
-            // when toggling it keeps the same maximized bounds.
-            int now = Environment.TickCount;
-            if (measuredMaximized != zoomed || measuredDpi != dpi || unchecked((uint)(now - measuredAt)) >= 1000) {
-                captionHeight = MeasureCaption(frame);
-                measuredMaximized = zoomed;
-                measuredDpi = dpi;
-                measuredAt = now;
-            }
-            if (captionHeight == 0) return false;
-            strip = Rectangle.FromLTRB(frame.Left + 1, frame.Top + 1, frame.Right - 1, frame.Top + captionHeight);
-            return strip.Width > ScalePixels(155);
-        }
-
         void Synchronize() {
-            if (IsDisposed) return;
-            dpi = (int)GetDpiForWindow(browser);
-            bool zoomed = IsZoomed(browser);
-            Rectangle strip;
-            if (dpi == 0 || !TryGetStrip(zoomed, out strip)) {
+            if (IsDisposed || IsIconic(browser) || !IsWindowVisible(browser)) return;
+            if (SystemInformation.HighContrast) {
                 if (Visible) Hide();
                 return;
             }
-            bool focused = GetForegroundWindow() == browser;
+            dpi = (int)GetDpiForWindow(browser);
+            Rect bounds;
+            if (dpi == 0 || DwmGetWindowAttribute(browser, ExtendedFrameBounds, out bounds, 16) != 0) return;
+            var frame = Rectangle.FromLTRB(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom);
+            captionHeight = MeasureCaption(frame) ?? captionHeight;
+            if (captionHeight == 0 || frame.Width <= ScalePixels(155)) {
+                if (Visible) Hide();
+                return;
+            }
+            var strip = Rectangle.FromLTRB(frame.Left + 1, frame.Top + 1, frame.Right - 1, frame.Top + captionHeight);
+            bool zoomed = IsZoomed(browser);
             var origin = strip.Location;
             if (!ScreenToClient(browser, ref origin)) return;
             var target = new Rectangle(origin, strip.Size);
@@ -131,13 +138,35 @@ static partial class MarkdownViewer {
             Point cursor = Cursor.Position;
             int button = strip.Contains(cursor) ? (strip.Right - 1 - cursor.X) / ScalePixels(46) : -1;
             if (button > 2) button = -1;
-            if (active != focused || hover != button || maximized != zoomed) {
-                active = focused;
+            if (hover != button || maximized != zoomed) {
                 hover = button;
                 maximized = zoomed;
                 Invalidate();
             }
             if (!Visible) Show();
+        }
+
+        FileSharing fileSharing;
+
+        public static bool ShareFile(string path) {
+            var caption = tracking;
+            if (caption == null) return false;
+            var attempt = (System.Threading.Tasks.Task<bool>)caption.Invoke(new Func<System.Threading.Tasks.Task<bool>>(delegate {
+                if (caption.fileSharing == null) caption.fileSharing = new FileSharing(caption.Handle);
+                return caption.fileSharing.Open(path);
+            }));
+            if (attempt.Wait(TimeSpan.FromSeconds(8))) return attempt.Result;
+            caption.Invoke(new MethodInvoker(delegate { caption.fileSharing.Expire(attempt); }));
+            return attempt.Result;
+        }
+
+        public static void CopyFile(string path) {
+            var caption = tracking;
+            if (caption == null) throw new InvalidOperationException("Viewer window is unavailable.");
+            caption.Invoke(new MethodInvoker(delegate {
+                var files = new System.Collections.Specialized.StringCollection { path };
+                Clipboard.SetFileDropList(files);
+            }));
         }
 
         public static void ThemeChanged() {
@@ -154,7 +183,7 @@ static partial class MarkdownViewer {
             var g = e.Graphics;
             bool dark = darkTheme;
             var background = dark ? Color.FromArgb(32, 32, 32) : Color.White;
-            var foreground = active ? (dark ? Color.WhiteSmoke : Color.FromArgb(32, 32, 32)) : SystemColors.GrayText;
+            var foreground = dark ? Color.WhiteSmoke : Color.FromArgb(32, 32, 32);
             g.Clear(background);
             int icon = ScalePixels(16), buttonWidth = ScalePixels(46);
             if (appIcon != null) g.DrawIcon(appIcon, new Rectangle(ScalePixels(6), (Height - icon) / 2, icon, icon));
@@ -195,6 +224,11 @@ static partial class MarkdownViewer {
                         if (window == browser && obj == 0 && child == 0) caption.Synchronize();
                     };
                     var hookHandle = SetWinEventHook(LocationChange, LocationChange, IntPtr.Zero, moved, pid, 0, 0);
+                    EventHandler checkStore=null;
+                    checkStore=delegate {
+                        Application.Idle-=checkStore;
+                        CheckStoreUpdate(caption);
+                    };
                     try {
                         timer.Tick += (sender, args) => {
                             uint current;
@@ -203,13 +237,16 @@ static partial class MarkdownViewer {
                                 return;
                             }
                             caption.Synchronize();
-                            timer.Interval = caption.active && caption.Visible ? 120 : 500;
+                            timer.Interval = GetForegroundWindow() == browser && caption.Visible ? 120 : 500;
                         };
+                        if (!caption.IsHandleCreated) caption.CreateHandle();
                         tracking = caption;
                         caption.Synchronize();
                         timer.Start();
+                        Application.Idle += checkStore;
                         Application.Run();
                     } finally {
+                        Application.Idle-=checkStore;
                         tracking = null;
                         timer.Stop();
                         if (hookHandle != IntPtr.Zero) UnhookWinEvent(hookHandle);

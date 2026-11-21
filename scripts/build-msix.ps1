@@ -16,7 +16,7 @@ New-Item -ItemType Directory -Path $storeBuild -Force | Out-Null
 $stage = Join-Path $storeBuild ('stage-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $stage,(Join-Path $stage 'Assets'),(Join-Path $stage 'locales') -Force | Out-Null
 try {
-    foreach($name in @('MarkdownViewer.exe','index.html','math-renderer.js','document-format.js','inline-editor.js','workspace.js','workspace.css','app-icon.ico','USER_GUIDE.md','사용법.txt')) { Copy-Item -LiteralPath (Join-Path $viewerBuild $name) -Destination $stage }
+    foreach($name in @('MarkdownViewer.exe','index.html','math-renderer.js','document-format.js','inline-editor.js','workspace.js','outline.js','workspace.css','app-icon.ico','USER_GUIDE.md','사용법.txt')) { Copy-Item -LiteralPath (Join-Path $viewerBuild $name) -Destination $stage }
     Get-ChildItem -LiteralPath (Join-Path $project 'src\viewer\locales') -Filter '*.json' -File | Copy-Item -Destination (Join-Path $stage 'locales')
     Copy-Item -LiteralPath $manifest -Destination (Join-Path $stage 'AppxManifest.xml')
     Add-Type -AssemblyName System.Drawing

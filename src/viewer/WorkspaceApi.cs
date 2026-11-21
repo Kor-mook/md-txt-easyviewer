@@ -23,7 +23,7 @@ static partial class MarkdownViewer {
                 if(parts.Length>=2 && Version.TryParse(parts[1],out packageVersion)){version=packageVersion.ToString();packaged=true;}
             }
         }
-        return new {version=version,packaged=packaged,storeUrl=StoreWebUrl};
+        return new {version,packaged,storeUrl=StoreWebUrl,updateAvailable=availableUpdate!=null};
     }
     static readonly Queue<string> incoming=new Queue<string>();
     static Mutex instanceMutex;
@@ -40,11 +40,15 @@ static partial class MarkdownViewer {
     }
     static bool WorkspaceRoute(HttpListenerContext c,string route) {
         if(route=="app-info" && c.Request.HttpMethod=="GET"){SendJson(c,AppInfo());return true;}
-        if(route=="workspace.js"||route=="workspace.css"){Reply(c,File.ReadAllBytes(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,route)),route.EndsWith("js")?"text/javascript":"text/css");return true;}
+        if(route=="workspace.js"||route=="outline.js"||route=="workspace.css"){Reply(c,File.ReadAllBytes(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,route)),route.EndsWith("js")?"text/javascript":"text/css");return true;}
         if(route=="heartbeat"){sawHeartbeat=true;heartbeat=DateTime.UtcNow;bool windowReady=edgeStartupTitle==null;if(windowReady&&handoffTicket!=null){File.WriteAllText(handoffTicket,"ready");handoffTicket=null;}SendJson(c,new {ok=true,windowReady});return true;}
         if(route=="incoming"){lock(gate){SendJson(c,incoming.ToArray());incoming.Clear();}return true;}
         if(route=="feedback" && c.Request.HttpMethod=="GET"){lock(gate){var data=Json().Deserialize<Dictionary<string,object>>(File.ReadAllText(SettingsPath));object invite;SendJson(c,new {url=data.TryGetValue("discordInvite",out invite)?Convert.ToString(invite):""});}return true;}
         if(c.Request.HttpMethod!="POST")return false;
+        if(route=="update-notice"){
+            SendUpdateNotice(c);
+            return true;
+        }
         if(route=="store-updates"){
             try{Process.Start(new ProcessStartInfo(StoreAppUrl){UseShellExecute=true});SendJson(c,new {opened="store"});}
             catch(System.ComponentModel.Win32Exception){try{Process.Start(new ProcessStartInfo(StoreWebUrl){UseShellExecute=true});SendJson(c,new {opened="web"});}catch{c.Response.StatusCode=503;SendJson(c,new {error="Could not open Microsoft Store."});}}
@@ -54,6 +58,23 @@ static partial class MarkdownViewer {
             string value=RequestBody(c);Uri invite;
             if(!Uri.TryCreate(value,UriKind.Absolute,out invite)||invite.Scheme!="https"||!String.IsNullOrEmpty(invite.UserInfo)||!invite.IsDefaultPort||!(invite.Host=="discord.gg"||(invite.Host=="discord.com"&&invite.AbsolutePath.StartsWith("/invite/")))){c.Response.StatusCode=400;SendJson(c,new {error="Invalid Discord invite."});return true;}
             lock(gate)SaveSettings(new Dictionary<string,object>{{"discordInvite",invite.AbsoluteUri}});SendJson(c,new {ok=true});return true;
+        }
+        if(route=="share-file" || route=="copy-file") {
+            string path = Path.GetFullPath(RequestBody(c));
+            lock(gate) {
+                if(!openedDocuments.Contains(path) || !File.Exists(path)) {
+                    c.Response.StatusCode = 404;
+                    SendJson(c, new {error="Document is unavailable."});
+                    return true;
+                }
+            }
+            try {
+                if(route=="share-file") { SendJson(c,new {opened=ViewerCaption.ShareFile(path)}); return true; }
+                ViewerCaption.CopyFile(path);
+            }
+            catch(Exception error) { c.Response.StatusCode=503; SendJson(c,new {error=error.GetBaseException().Message}); return true; }
+            SendJson(c, new {ok=true});
+            return true;
         }
         if(route=="default-apps"){Process.Start(new ProcessStartInfo("ms-settings:defaultapps"){UseShellExecute=true});SendJson(c,new {ok=true});return true;}
         if (route == "forward") {

@@ -17,7 +17,7 @@ foreach($key in @('HKCU:\Software\MDTXEasyViewer','HKCU:\Software\Microsoft\Wind
 $shortcut=Join-Path ([Environment]::GetFolderPath('Programs')) 'MD TXT EasyViewer.lnk'
 if(Test-Path -LiteralPath $shortcut){$shell=New-Object -ComObject WScript.Shell;if($shell.CreateShortcut($shortcut).TargetPath -eq $exe){Remove-Item -LiteralPath $shortcut}}
 # Delete only known app files; retain custom locales, settings, documents and backups.
-foreach($name in @('MarkdownViewer.exe','index.html','math-renderer.js','workspace.js','workspace.css','app-icon.ico','USER_GUIDE.md','사용법.txt','install.ps1','install.cmd','locales\en.json','locales\ko.json','uninstall.ps1')){
+foreach($name in @('MarkdownViewer.exe','index.html','math-renderer.js','workspace.js','outline.js','workspace.css','app-icon.ico','USER_GUIDE.md','사용법.txt','install.ps1','install.cmd','locales\en.json','locales\ko.json','uninstall.ps1')){
     $target=[IO.Path]::GetFullPath((Join-Path $destination $name))
     if(-not $target.StartsWith($destination+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'Unexpected uninstall path.'}
     if(Test-Path -LiteralPath $target -PathType Leaf){Remove-Item -LiteralPath $target -Force}

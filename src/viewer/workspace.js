@@ -2,6 +2,8 @@
 Object.assign(englishFallback,{"reading_mode": "Reading mode", "external_editor_menu": "Open with external editor", "default_editor_badge": "Default", "choose_another_editor": "Choose another editor\u2026"});
 Object.assign(englishFallback,{"app_info": "About this app", "current_version": "Current version", "store_updates": "Check for updates in Microsoft Store", "store_update_note": "Opens this app’s Store page. Check available updates there.", "development_build": "Development build", "version_unavailable": "Unavailable", "store_web": "Open Store website", "store_web_opened": "Opened the Store website. Continue in Microsoft Store to check for updates.", "store_opened": "Opened Microsoft Store. Check for updates on the app page.", "store_open_error": "Could not open Microsoft Store. Use the website link below."});
 // Drafts belong to absolute paths, independent of the currently browsed folder.
+Object.assign(englishFallback,{"build_label": "Build", "update_required": "Update needed", "new_update": "An update is available", "add_editor": "Add", "remove_editor": "Remove", "manage_editors": "Manage external editors", "editor_select": "External editors", "external_editor_menu": "External editors", "default_apps": "Windows default apps", "separate_window": "Open in separate window", "feedback_invite": "Discord feedback invite link", "store_open_failed": "Could not open the Store page."});
+Object.assign(englishFallback,{outline_title:'Contents',print_share:'Print and share',share_copy_prompt:'Windows sharing is unavailable. Copy the file so you can paste it into an email or chat?',share_file:'Share file…',document_actions:'Document actions',share_save_first:'Save your changes before sharing the file.',share_error:'Could not open file sharing.'});
 const drafts=new Map();
 const label=(ko,en)=>selectedLanguage==='ko'?ko:en;
 const keyOf=path=>path.replace(/\\/g,'/').toLowerCase();
@@ -249,7 +251,7 @@ readingButton.disabled=true;
 readingButton.onclick=toggleReadingMode;
 const editorToggle=document.createElement('button');editorToggle.id='editorToggle';editorToggle.type='button';editorToggle.setAttribute('aria-haspopup','menu');editorToggle.setAttribute('aria-expanded','false');editorToggle.setAttribute('aria-controls','externalEditorMenu');
 editorToggle.innerHTML='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6m0-6-10 10M10 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4"/></svg>';
-documentActions.append(readingButton,editorToggle);$('printDocument').after(documentActions);
+documentActions.append(readingButton,editorToggle);document.querySelector('.zoom-group').after(documentActions);
 const editorMenu=document.createElement('div');editorMenu.id='externalEditorMenu';editorMenu.className='external-editor-menu';editorMenu.role='menu';editorMenu.hidden=true;document.body.append(editorMenu);
 let editorMenuSequence=0;
 function positionEditorMenu(){const rect=editorToggle.getBoundingClientRect();editorMenu.style.top=Math.min(rect.bottom+8,Math.max(8,innerHeight-editorMenu.offsetHeight-8))+'px';editorMenu.style.left=Math.max(8,Math.min(rect.right-editorMenu.offsetWidth,innerWidth-editorMenu.offsetWidth-8))+'px';}
@@ -257,11 +259,45 @@ function closeEditorMenu(focus=false){editorMenuSequence++;editorMenu.hidden=tru
 async function openEditorMenu(){
  if(!current){alert(t('no_document'));return;}
  const sequence=++editorMenuSequence;editorMenu.replaceChildren();editorMenu.hidden=false;editorToggle.setAttribute('aria-expanded','true');
- const heading=document.createElement('div');heading.className='editor-menu-heading';heading.textContent=t('external_editor_menu');editorMenu.append(heading);positionEditorMenu();
- try{const data=await editorList();if(sequence!==editorMenuSequence)return;
-  for(const item of data.items){const button=document.createElement('button');button.type='button';button.role='menuitem';button.textContent=item.name+(item.path.toLowerCase()===(data.pinned||'').toLowerCase()?' · '+t('default_editor_badge'):'');button.title=item.path;button.onclick=async()=>{closeEditorMenu(true);try{await launchEditor(item.path,false);}catch(error){alert(t(error.messageKey||'editor_open_error'));}};editorMenu.append(button);}
-  const choose=document.createElement('button');choose.type='button';choose.role='menuitem';choose.className='editor-menu-choose';choose.textContent=t('choose_another_editor');choose.onclick=()=>{closeEditorMenu();showEditors('open');};editorMenu.append(choose);positionEditorMenu();editorMenu.querySelector('button').focus();
- }catch{if(sequence===editorMenuSequence){closeEditorMenu(true);alert(t('editor_load_error'));}}
+ const heading=text=>{const el=document.createElement('div');el.className='editor-menu-heading';el.textContent=text;editorMenu.append(el);};
+ const action=(text,run)=>{const button=document.createElement('button');button.type='button';button.role='menuitem';button.textContent=text;button.onclick=()=>{closeEditorMenu(true);return run();};editorMenu.append(button);return button;};
+ heading(t('print_share'));
+ const print=action(t('print'),()=>window.print());
+ print.id='printDocument';print.title=t('print_title');
+ action(t('share_file'),shareCurrentFile).id='shareDocument';
+ heading(t('external_editor_menu'));
+ positionEditorMenu();print.focus();
+ try{
+    const data=await editorList();
+    if(sequence!==editorMenuSequence)return;
+    for(const item of data.items){
+        const text=item.name;
+        const button=action(text,async()=>{try{await launchEditor(item.path);}catch(error){alert(t(error.messageKey||'editor_open_error'));}});
+        button.title=item.path;
+    }
+ }catch{if(sequence!==editorMenuSequence)return;}
+ const choose=action(t('manage_editors'),async()=>{await showEditors();$('editorSelect').focus();});
+ choose.className='editor-menu-choose';positionEditorMenu();
+}
+async function shareCurrentFile(){
+ const path=activeDocument;
+ const draft=draftFor(path);
+ if(dirty(draft)||draft?.saving){alert(t('share_save_first'));return;}
+ try{
+    if(desktopMode){
+        const response=await fetch('share-file',{method:'POST',body:path});
+        if(response.status===404)throw Error();
+        if(!response.ok || !(await response.json()).opened){
+            if(!confirm(t('share_copy_prompt')))return;
+            const copy=await fetch('copy-file',{method:'POST',body:path});
+            if(!copy.ok)throw Error();
+        }
+    }else{
+        const data={files:[files.get(current)]};
+        if(!navigator.canShare?.(data))throw Error();
+        await navigator.share(data);
+    }
+ }catch(error){if(error.name!=='AbortError')alert(t('share_error'));}
 }
 editorToggle.onclick=()=>editorMenu.hidden?openEditorMenu():closeEditorMenu(true);
 editorToggle.onkeydown=e=>{if(e.key==='ArrowDown'){e.preventDefault();openEditorMenu();}};
@@ -272,7 +308,7 @@ const toolbarLocalize=localizeUI;
 let toolbarLanguage=selectedLanguage;
 localizeUI=function(){
     toolbarLocalize();
-    editorToggle.title=t('external_editor_menu');
+    editorToggle.title=t('document_actions');
     editorToggle.setAttribute('aria-label',editorToggle.title);
     editorMenu.setAttribute('aria-label',editorToggle.title);
     if(toolbarLanguage!==selectedLanguage){
@@ -286,23 +322,44 @@ localizeUI=function(){
     }
 };
 localizeUI();
-// Keep external editors accessible from Settings.
-const extra=document.createElement('section');extra.id='workspaceSettings';extra.innerHTML='<h3>Workspace</h3><div class="workspace-actions"><button id="externalEdit">External editor</button><button id="defaultApps">Default apps · .md / .txt</button><button id="detachTab">↗ Separate window</button></div><label class="setting-label" for="discordInvite">Discord · feedback invite URL</label><input type="url" id="discordInvite" placeholder="https://discord.gg/…"><button id="discordLink">Discord ↗</button><p id="discordHint"></p>';$('replayTutorial').before(extra);
-const about=document.createElement('section');about.id='appInfoSection';about.innerHTML='<h3 data-i18n="app_info">About this app</h3><p><span data-i18n="current_version">Current version</span>: <output id="appVersion" aria-live="polite">…</output></p><button type="button" id="storeUpdates" data-i18n="store_updates">Check for updates in Microsoft Store</button><p class="store-note" data-i18n="store_update_note">Opens this app’s Store page. Check available updates there.</p><p id="storeUpdateStatus" role="status"></p><a id="storeFallback" href="https://apps.microsoft.com/detail/9NH6VL2C69ZL" target="_blank" rel="noopener noreferrer" data-i18n="store_web" hidden>Open Store website</a>';
-$('settingsDescription').after(about);
 async function refreshAppInfo(){
-    $('appVersion').textContent='…';$('storeUpdateStatus').textContent='';$('storeFallback').hidden=true;
-    try{const response=await fetch('app-info',{cache:'no-store'});if(!response.ok)throw Error();const info=await response.json();$('appVersion').textContent=info.version+(info.packaged?'':' · '+t('development_build'));}
-    catch{$('appVersion').textContent=t('version_unavailable');}
+    try {
+        const response=await fetch('app-info');
+        if(!response.ok)throw Error();
+        const info=await response.json();
+        $('appVersion').textContent=info.version;
+        $('updateRequired').hidden=!info.updateAvailable;
+        return info;
+    } catch {$('appVersion').textContent=t('version_unavailable');}
 }
-$('storeUpdates').onclick=async()=>{const button=$('storeUpdates');button.disabled=true;$('storeUpdateStatus').textContent='';$('storeFallback').hidden=true;
-    try{const response=await fetch('store-updates',{method:'POST'});if(!response.ok)throw Error();const result=await response.json();$('storeUpdateStatus').textContent=t(result.opened==='web'?'store_web_opened':'store_opened');}
-    catch{$('storeUpdateStatus').textContent=t('store_open_error');$('storeFallback').hidden=false;}
-    finally{button.disabled=false;}
-};
-const settingsShow=showEditors;showEditors=async function(mode){await settingsShow(mode);extra.hidden=mode!=='settings';$('externalEdit').textContent=label('외부 편집기로 열기','Open external editor');$('defaultApps').textContent=label('기본 앱 설정 · .md / .txt','Default apps · .md / .txt');$('detachTab').textContent=label('↗ 별도 창으로 열기','↗ Open in separate window');$('discordHint').textContent=label('채널 관리자가 만든 초대 링크를 입력하세요.','Enter an invite link created by the channel administrator.');};
-const workspaceSettingsShow=showEditors;showEditors=async function(mode){await workspaceSettingsShow(mode);about.hidden=mode!=='settings';if(mode==='settings')await refreshAppInfo();};
-$('externalEdit').onclick=()=>{$('editorDialog').close();openPreferredEditor();};$('defaultApps').onclick=async()=>{try{const r=await fetch('default-apps',{method:'POST'});if(!r.ok)throw Error();}catch{alert(label('Windows 설정을 열지 못했습니다.','Could not open Windows settings.'));}};
+async function checkStartupUpdate(){
+    const info=await refreshAppInfo();
+    if(!info)return;
+    try {
+        if(document.hidden)await new Promise(resolve=>{
+            function visible(){if(!document.hidden){document.removeEventListener('visibilitychange',visible);resolve();}}
+            document.addEventListener('visibilitychange',visible);
+        });
+        const response=await fetch('update-notice',{method:'POST'});
+        if(!response.ok)return;
+        const status=await response.json();
+        $('updateRequired').hidden=!status.available;
+        if(status.notify){
+            $('updateToast').hidden=false;
+            setTimeout(()=>{$('updateToast').hidden=true;},8000);
+        }
+    } catch { /* Offline or closing. Keep the build number visible. */ }
+}
+async function openStoreUpdate(){
+    try {
+        const response=await fetch('store-updates',{method:'POST'});
+        if(!response.ok)throw Error();
+        $('updateToast').hidden=true;
+    } catch {alert(t('store_open_failed'));}
+}
+$('updateToast').onclick=openStoreUpdate;
+$('updateRequired').onclick=openStoreUpdate;
+$('defaultApps').onclick=async()=>{try{const r=await fetch('default-apps',{method:'POST'});if(!r.ok)throw Error();}catch{alert(label('Windows 설정을 열지 못했습니다.','Could not open Windows settings.'));}};
 $('detachTab').onclick=()=>activeDocument&&detachDocument(activeDocument);
 fetch('feedback').then(r=>r.json()).then(data=>{$('discordInvite').value=data.url||'';}).catch(()=>{});
 $('discordLink').onclick=async()=>{try{const url=new URL($('discordInvite').value);if(url.protocol!=='https:'||!['discord.gg','discord.com'].includes(url.hostname)||url.username||url.password||url.port||(url.hostname==='discord.com'&&!url.pathname.startsWith('/invite/')))throw Error();const response=await fetch('feedback',{method:'POST',body:url.href});if(!response.ok)throw Error();const link=document.createElement('a');link.href=url.href;link.target='_blank';link.rel='noopener noreferrer';link.click();}catch{alert(label('유효한 Discord 초대 링크를 입력하세요.','Enter a valid Discord invite URL.'));}};

@@ -107,3 +107,4 @@ $('tree').addEventListener('click', event => {
     if (parent || folder) navigateDesktop(parent ? 'up' : 'browse', folder ? folder.dataset.dir : '', 'folder_error');
 });
 openStartupDocument();
+checkStartupUpdate();

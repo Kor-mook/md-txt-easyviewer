@@ -4,7 +4,7 @@ try {
     $source = $PSScriptRoot
     $destination = Join-Path $env:LOCALAPPDATA 'Programs\MDTXEasyViewer'
     $exe = Join-Path $destination 'MarkdownViewer.exe'
-    $required = @('MarkdownViewer.exe','index.html','math-renderer.js','workspace.js','workspace.css','app-icon.ico','USER_GUIDE.md','사용법.txt','uninstall.ps1')
+    $required = @('MarkdownViewer.exe','index.html','math-renderer.js','workspace.js','outline.js','workspace.css','app-icon.ico','USER_GUIDE.md','사용법.txt','uninstall.ps1')
     foreach ($file in $required) { if (-not (Test-Path -LiteralPath (Join-Path $source $file) -PathType Leaf)) { throw "Missing setup file: $file" } }
     if (-not (Test-Path -LiteralPath (Join-Path $source 'locales\en.json') -PathType Leaf) -or -not (Test-Path -LiteralPath (Join-Path $source 'locales\ko.json') -PathType Leaf)) { throw 'Language files are missing.' }
     $running = Get-CimInstance Win32_Process -Filter "Name = 'MarkdownViewer.exe'" | Where-Object { $_.ExecutablePath -eq $exe }
