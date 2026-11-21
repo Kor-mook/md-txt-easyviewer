@@ -1,13 +1,13 @@
 # MD/TXT EasyViewer
 
-**English** | [한국어](README.ko.md)
+**English** | [한국어](README.ko.md) | [Changelog (한국어)](CHANGELOG.md)
 
 **MD/TXT EasyViewer** is a clean, fast way to read Markdown and text files on Windows.
 
 - **Open documents quickly** — browse a file and its surrounding folders.
 - **See saved changes automatically** — updates from an external editor appear in the open document.
 - **Read in tabs** — open multiple files and switch between them easily.
-- **Rounded toolbar controls** — tabs and buttons share a 32px height. Documents open ready to type. The controls after Print toggle Reading mode and open the external editor menu.
+- **Rounded toolbar controls** — tabs and buttons share a 32px height. Documents open ready to type. The document menu beside Reading mode offers printing, file sharing and external editors.
 - **Add languages** — extend the interface with your own JSON language files.
 - **Plain TXT** — read and edit text files as written. Markdown files support formatted tables and equations.
 
@@ -15,7 +15,7 @@
 
 Reading a Markdown or text file should not require navigating an editor interface. This project explores a lightweight reading experience with nearby files readily available and saved edits reflected in the viewer.
 
-The app toolbar follows the light/dark theme. The outer Edge title bar does not yet follow the app theme; this remains part of the unfinished native window work.
+The title bar follows the toolbar’s light or dark theme and stays aligned with the document when the window is resized.
 
 ## Implementation and design
 
