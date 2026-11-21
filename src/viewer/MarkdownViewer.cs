@@ -12,15 +12,14 @@ using System.Runtime.InteropServices;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Reflection;
-using System.Management;
 using Microsoft.Win32;
 
 [assembly: AssemblyTitle("MD/TXT EasyViewer")]
 [assembly: AssemblyProduct("MD/TXT EasyViewer")]
 [assembly: AssemblyDescription("Markdown and text document reader")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+// AssemblyFileVersion is generated from the Store manifest by scripts/build.ps1.
 
-static class MarkdownViewer {
+static partial class MarkdownViewer {
     [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)] struct OpenAsInfo { [MarshalAs(UnmanagedType.LPWStr)] public string File; [MarshalAs(UnmanagedType.LPWStr)] public string Class; public uint Flags; }
     [DllImport("shell32.dll",CharSet=CharSet.Unicode)] static extern int SHOpenWithDialog(IntPtr parent, ref OpenAsInfo info);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
@@ -39,7 +38,16 @@ static class MarkdownViewer {
     static HashSet<IntPtr> OpenWithWindows() { var windows=new HashSet<IntPtr>();foreach(var process in Process.GetProcessesByName("OpenWith")){try{if(process.MainWindowHandle!=IntPtr.Zero)windows.Add(process.MainWindowHandle);}catch{}finally{process.Dispose();}}return windows; }
     static void FocusNewChooser(IntPtr owner,HashSet<IntPtr> before) { if(owner==IntPtr.Zero)return;var watcher=new Thread(()=>{for(int attempt=0;attempt<80;attempt++){Thread.Sleep(100);foreach(IntPtr hwnd in OpenWithWindows()){if(before.Contains(hwnd))continue;IntPtr foreground=GetForegroundWindow();if(foreground!=owner&&foreground!=hwnd)return;WithForegroundOwner(owner,()=>{if(IsIconic(hwnd))ShowWindow(hwnd,9);else ShowWindow(hwnd,5);SetForegroundWindow(hwnd);});return;}}});watcher.IsBackground=true;watcher.Start(); }
     static void StartEditor(string editor,string document) {string args="\""+document+"\"";try{Process.Start(new ProcessStartInfo(editor,args){UseShellExecute=false});}catch(System.ComponentModel.Win32Exception error){if(error.NativeErrorCode!=740)throw;Process.Start(new ProcessStartInfo(editor,args){UseShellExecute=true,WorkingDirectory=Path.GetDirectoryName(editor)});}}
-    static string token, folder, initial, html;
+    static string token, folder, initial;
+    static readonly Lazy<string> viewerPage = new Lazy<string>(LoadViewerPage);
+    static string LoadViewerPage() {
+        string template = File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "index.html"), Encoding.UTF8);
+        using (var script = typeof(MarkdownViewer).Assembly.GetManifestResourceStream("desktop-startup.js"))
+        using (var reader = new StreamReader(script, Encoding.UTF8)) {
+            return template.Replace("</head>", "<link rel=\"icon\" href=\"icon.ico\"></head>")
+                .Replace("</body>", "<script>" + reader.ReadToEnd() + "</script></body>");
+        }
+    }
     static readonly object gate=new object();
     static readonly List<string> paths = new List<string>();
     static readonly List<object> entries = new List<object>();
@@ -48,50 +56,130 @@ static class MarkdownViewer {
     static readonly HashSet<string> visitedFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     static readonly HashSet<string> openedDocuments = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     static readonly Dictionary<string,string> indexHits = new Dictionary<string,string>();
-    static string pinnedEditor; static bool showTabs=true; static bool darkTheme; static bool searchIndex; static string uiLanguage="en"; static int sidebarWidth=240; static bool tutorialDone=false; static bool sidebarCollapsed=false;
-    static string SettingsPath { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MarkdownViewer","settings.json"); } }
+    static string pinnedEditor; static bool showTabs=true; static volatile bool darkTheme; static string uiLanguage="en"; static int sidebarWidth=240; static bool tutorialDone=false; static bool sidebarCollapsed=false;
+    static string SettingsPath { get { return Path.Combine(Environment.GetEnvironmentVariable("MDTX_TEST_HOME")??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MarkdownViewer"),"settings.json"); } }
     static void SaveSettings(Dictionary<string,object> changes) { Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath));using(var mutex=new Mutex(false,@"Local\MarkdownReaderSettings")){bool held=false;string temp=null;try{try{held=mutex.WaitOne(TimeSpan.FromSeconds(5));}catch(AbandonedMutexException){held=true;}if(!held)throw new IOException("Saving settings timed out.");var serializer=new JavaScriptSerializer();var saved=File.Exists(SettingsPath)?serializer.Deserialize<Dictionary<string,object>>(File.ReadAllText(SettingsPath,Encoding.UTF8)):new Dictionary<string,object>();if(saved==null)throw new IOException("Could not read settings.");foreach(var item in changes)saved[item.Key]=item.Value;temp=SettingsPath+"."+Guid.NewGuid().ToString("N")+".tmp";File.WriteAllText(temp,serializer.Serialize(saved),new UTF8Encoding(false));if(File.Exists(SettingsPath))File.Replace(temp,SettingsPath,null);else File.Move(temp,SettingsPath);temp=null;}finally{if(temp!=null&&File.Exists(temp))File.Delete(temp);if(held)mutex.ReleaseMutex();}} }
-    static void EnsureInitialSettings() {Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath));using(var mutex=new Mutex(false,@"Local\MarkdownReaderSettings")){bool held=false;try{try{held=mutex.WaitOne(TimeSpan.FromSeconds(5));}catch(AbandonedMutexException){held=true;}if(!held)throw new IOException("Settings initialization timed out.");if(!File.Exists(SettingsPath)){using(var file=new FileStream(SettingsPath,FileMode.CreateNew,FileAccess.Write,FileShare.Read))using(var writer=new StreamWriter(file,new UTF8Encoding(false)))writer.Write("{\"tutorialDone\":false}");}}finally{if(held)mutex.ReleaseMutex();}}}
+    static void EnsureInitialSettings() {if(File.Exists(SettingsPath))return;Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath));using(var mutex=new Mutex(false,@"Local\MarkdownReaderSettings")){bool held=false;try{try{held=mutex.WaitOne(TimeSpan.FromSeconds(5));}catch(AbandonedMutexException){held=true;}if(!held)throw new IOException("Settings initialization timed out.");if(!File.Exists(SettingsPath)){using(var file=new FileStream(SettingsPath,FileMode.CreateNew,FileAccess.Write,FileShare.Read))using(var writer=new StreamWriter(file,new UTF8Encoding(false)))writer.Write("{\"tutorialDone\":false}");}}finally{if(held)mutex.ReleaseMutex();}}}
     static string LocaleDirectory { get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"locales"); } }
     static bool TryLocale(string id,out string json,out string name) {json=null;name=null;if(String.IsNullOrEmpty(id)||!Regex.IsMatch(id,@"\A[a-zA-Z0-9_-]{1,40}\z"))return false;try{string path=Path.Combine(LocaleDirectory,id+".json");if(!File.Exists(path))return false;json=File.ReadAllText(path,Encoding.UTF8);var data=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(json);if(data==null||!data.ContainsKey("name")||!data.ContainsKey("strings")||!(data["name"] is string)||!(data["strings"] is Dictionary<string,object>))return false;name=(string)data["name"];return !String.IsNullOrWhiteSpace(name)&&name.Length<=100;}catch{return false;}}
     static string NativeText(string key,string fallback) {try{string json,name;if(TryLocale(uiLanguage,out json,out name)){var data=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(json);var strings=(Dictionary<string,object>)data["strings"];object value;if(strings.TryGetValue(key,out value)&&value is string)return (string)value;}}catch{}return fallback;}
-    static bool ViewerProfileInUse(string profile) {try{using(var searcher=new ManagementObjectSearcher("SELECT CommandLine FROM Win32_Process WHERE Name = 'msedge.exe'"))using(var processes=searcher.Get()){foreach(ManagementObject process in processes){using(process){string command=process["CommandLine"] as string;if(command!=null&&command.IndexOf(profile,StringComparison.OrdinalIgnoreCase)>=0)return true;}}}return false;}catch{return true;}}
-    static void SetPrintDefaults(string preferences) {string temp=null;try{var serializer=new JavaScriptSerializer();serializer.MaxJsonLength=int.MaxValue;var prefs=File.Exists(preferences)?serializer.Deserialize<Dictionary<string,object>>(File.ReadAllText(preferences,Encoding.UTF8)):new Dictionary<string,object>();if(prefs==null)return;object value;Dictionary<string,object> printing,sticky,state;if(!prefs.TryGetValue("printing",out value)||(printing=value as Dictionary<string,object>)==null){printing=new Dictionary<string,object>();prefs["printing"]=printing;}if(!printing.TryGetValue("print_preview_sticky_settings",out value)||(sticky=value as Dictionary<string,object>)==null){sticky=new Dictionary<string,object>();printing["print_preview_sticky_settings"]=sticky;}state=null;if(sticky.TryGetValue("appState",out value)&&value is string)state=serializer.Deserialize<Dictionary<string,object>>((string)value);if(state==null)state=new Dictionary<string,object>{{"version",2}};state["isHeaderFooterEnabled"]=false;sticky["appState"]=serializer.Serialize(state);if(!prefs.ContainsKey("edge_quick_search"))prefs["edge_quick_search"]=new Dictionary<string,object>{{"show_mini_menu",false},{"PDF_show_mini_menu",false}};temp=preferences+"."+Guid.NewGuid().ToString("N")+".tmp";File.WriteAllText(temp,serializer.Serialize(prefs),new UTF8Encoding(false));if(File.Exists(preferences))File.Replace(temp,preferences,null);else File.Move(temp,preferences);temp=null;}catch{}finally{if(temp!=null)try{File.Delete(temp);}catch{}}}
-    static string PrepareViewerProfile() {string profile=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MarkdownViewer","EdgeProfile");string defaultDir=Path.Combine(profile,"Default");Directory.CreateDirectory(defaultDir);if(!ViewerProfileInUse(profile))SetPrintDefaults(Path.Combine(defaultDir,"Preferences"));return profile;}
-    static void RefreshSettings() { if(!File.Exists(SettingsPath))return;var saved=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(File.ReadAllText(SettingsPath,Encoding.UTF8));if(saved==null)throw new IOException("Could not read settings.");tutorialDone=!saved.ContainsKey("tutorialDone")||Convert.ToBoolean(saved["tutorialDone"]);pinnedEditor=saved.ContainsKey("editor")&&saved["editor"]!=null?Convert.ToString(saved["editor"]):null;if(!String.IsNullOrEmpty(pinnedEditor)&&!File.Exists(pinnedEditor))pinnedEditor=null;if(!String.IsNullOrEmpty(pinnedEditor)&&!editors.ContainsKey(pinnedEditor))editors[pinnedEditor]=Path.GetFileNameWithoutExtension(pinnedEditor);if(saved.ContainsKey("tabs"))showTabs=Convert.ToBoolean(saved["tabs"]);if(saved.ContainsKey("dark"))darkTheme=Convert.ToBoolean(saved["dark"]);if(saved.ContainsKey("indexSearch"))searchIndex=Convert.ToBoolean(saved["indexSearch"]);if(saved.ContainsKey("sidebarCollapsed"))sidebarCollapsed=Convert.ToBoolean(saved["sidebarCollapsed"]);if(saved.ContainsKey("sidebarWidth")){int width;if(Int32.TryParse(Convert.ToString(saved["sidebarWidth"]),out width)&&width>=180&&width<=480)sidebarWidth=width;}if(saved.ContainsKey("language")){string json,name,candidate=Convert.ToString(saved["language"]);uiLanguage=TryLocale(candidate,out json,out name)?candidate:"en";} }
+    static string PrepareViewerProfile() {
+        string profile=Path.Combine(Path.GetDirectoryName(SettingsPath),"EdgeProfile");
+        string defaultDir=Path.Combine(profile,"Default");
+        string preferences=Path.Combine(defaultDir,"Preferences");
+        if(File.Exists(preferences))return profile;
+
+        Directory.CreateDirectory(defaultDir);
+        // Seed a new profile once. Rewriting an existing Edge profile competes with Chromium startup.
+        string printState=Json().Serialize(new {version=2,isHeaderFooterEnabled=false});
+        string defaults=Json().Serialize(new {
+            printing=new {print_preview_sticky_settings=new {appState=printState}},
+            edge_quick_search=new {show_mini_menu=false,PDF_show_mini_menu=false}
+        });
+        string temp=preferences+"."+Guid.NewGuid().ToString("N")+".tmp";
+        try {
+            File.WriteAllText(temp,defaults,new UTF8Encoding(false));
+            File.Move(temp,preferences);
+        } catch(IOException) {
+            if(!File.Exists(preferences))throw;
+        } finally {
+            if(File.Exists(temp))File.Delete(temp);
+        }
+        return profile;
+    }
+    static void RefreshSettings(bool loadTheme = false) { if(!File.Exists(SettingsPath))return;var saved=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(File.ReadAllText(SettingsPath,Encoding.UTF8));if(saved==null)throw new IOException("Could not read settings.");tutorialDone=!saved.ContainsKey("tutorialDone")||Convert.ToBoolean(saved["tutorialDone"]);pinnedEditor=saved.ContainsKey("editor")&&saved["editor"]!=null?Convert.ToString(saved["editor"]):null;if(!String.IsNullOrEmpty(pinnedEditor)&&!File.Exists(pinnedEditor))pinnedEditor=null;if(!String.IsNullOrEmpty(pinnedEditor)&&!editors.ContainsKey(pinnedEditor))editors[pinnedEditor]=Path.GetFileNameWithoutExtension(pinnedEditor);if(saved.ContainsKey("tabs"))showTabs=Convert.ToBoolean(saved["tabs"]);if(loadTheme&&saved.ContainsKey("dark"))darkTheme=Convert.ToBoolean(saved["dark"]);if(saved.ContainsKey("sidebarCollapsed"))sidebarCollapsed=Convert.ToBoolean(saved["sidebarCollapsed"]);if(saved.ContainsKey("sidebarWidth")){int width;if(Int32.TryParse(Convert.ToString(saved["sidebarWidth"]),out width)&&width>=180&&width<=480)sidebarWidth=width;}if(saved.ContainsKey("language")){string json,name,candidate=Convert.ToString(saved["language"]);uiLanguage=TryLocale(candidate,out json,out name)?candidate:"en";} }
     static void AddEditor(string name,string path) {if(String.IsNullOrWhiteSpace(path))return;try{path=Environment.ExpandEnvironmentVariables(path.Trim().Trim('"'));if(Path.IsPathRooted(path)&&String.Equals(Path.GetExtension(path),".exe",StringComparison.OrdinalIgnoreCase)&&File.Exists(path))editors[Path.GetFullPath(path)]=name;}catch{}}
     static void DiscoverEditors() {string local=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),programs=Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),programs32=Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),system=Environment.GetFolderPath(Environment.SpecialFolder.System);var known=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase){{"Code.exe","Visual Studio Code"},{"Cursor.exe","Cursor"},{"VSCodium.exe","VSCodium"},{"sublime_text.exe","Sublime Text"},{"notepad++.exe","Notepad++"},{"Typora.exe","Typora"},{"notepad.exe","Notepad"}};AddEditor("Visual Studio Code",Path.Combine(local,@"Programs\Microsoft VS Code\Code.exe"));AddEditor("Cursor",Path.Combine(local,@"Programs\Cursor\Cursor.exe"));AddEditor("VSCodium",Path.Combine(local,@"Programs\VSCodium\VSCodium.exe"));AddEditor("Typora",Path.Combine(local,@"Programs\Typora\Typora.exe"));foreach(string dir in new[]{programs,programs32}){if(String.IsNullOrEmpty(dir))continue;AddEditor("Visual Studio Code",Path.Combine(dir,@"Microsoft VS Code\Code.exe"));AddEditor("Cursor",Path.Combine(dir,@"Cursor\Cursor.exe"));AddEditor("VSCodium",Path.Combine(dir,@"VSCodium\VSCodium.exe"));AddEditor("Sublime Text",Path.Combine(dir,@"Sublime Text\sublime_text.exe"));AddEditor("Sublime Text",Path.Combine(dir,@"Sublime Text 3\sublime_text.exe"));AddEditor("Notepad++",Path.Combine(dir,@"Notepad++\notepad++.exe"));AddEditor("Typora",Path.Combine(dir,@"Typora\Typora.exe"));}AddEditor("Notepad",Path.Combine(system,"notepad.exe"));foreach(var hive in new[]{RegistryHive.CurrentUser,RegistryHive.LocalMachine})foreach(var view in new[]{RegistryView.Registry64,RegistryView.Registry32})foreach(var item in known){try{using(var root=RegistryKey.OpenBaseKey(hive,view))using(var key=root.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\App Paths\"+item.Key)){if(key!=null)AddEditor(item.Value,key.GetValue(null) as string);}}catch{}}}
-    static void InitEditors() {DiscoverEditors();try{RefreshSettings();}catch{} }
+    static void SetSavedTheme(bool dark) {
+        if (darkTheme == dark) return;
+        darkTheme = dark;
+        ViewerCaption.ThemeChanged();
+    }
+    static void LoadViewerSettings() {try{RefreshSettings(true);}catch{} }
 
     static HttpListener server;
     static DateTime lastRequest = DateTime.UtcNow;
-    static string Mime(string p) { switch(Path.GetExtension(p).ToLowerInvariant()) { case ".png": return "image/png"; case ".jpg": case ".jpeg": return "image/jpeg"; case ".gif": return "image/gif"; case ".webp": return "image/webp"; case ".bmp": return "image/bmp"; case ".avif": return "image/avif"; case ".md": case ".markdown": case ".mdown": case ".txt": return "text/plain; charset=utf-8"; default:return null; } }
-    static void Scan(string dir) {
-        try { foreach(string f in Directory.GetFiles(dir)) { if(Mime(f)==null || (File.GetAttributes(f)&FileAttributes.ReparsePoint)!=0) continue; string rel=f.Substring(folder.Length).TrimStart(Path.DirectorySeparatorChar).Replace('\\','/'); int id=paths.Count; paths.Add(f); entries.Add(new { path=rel, id=id, type=Mime(f).Split(';')[0] }); }
-            foreach(string d in Directory.GetDirectories(dir)) { if((File.GetAttributes(d)&FileAttributes.ReparsePoint)==0) directories.Add(Path.GetFileName(d)); }
+    static string Mime(string p) { switch(Path.GetExtension(p).ToLowerInvariant()) { case ".pdf": return "application/pdf"; case ".png": return "image/png"; case ".jpg": case ".jpeg": return "image/jpeg"; case ".gif": return "image/gif"; case ".webp": return "image/webp"; case ".bmp": return "image/bmp"; case ".avif": return "image/avif"; case ".md": case ".markdown": case ".mdown": case ".txt": return "text/plain; charset=utf-8"; default:return null; } }
+    sealed class FolderListing {
+        public readonly List<FileInfo> Files=new List<FileInfo>();
+        public readonly List<string> Directories=new List<string>();
+    }
+    static bool initialFolderPending;
+    static FolderListing ReadFolder(string dir) {
+        var listing=new FolderListing();
+        try {
+            foreach(var item in new DirectoryInfo(dir).EnumerateFileSystemInfos()) {
+                if((item.Attributes&FileAttributes.ReparsePoint)!=0)continue;
+                var file=item as FileInfo;
+                if(file==null)listing.Directories.Add(item.Name);
+                else if(Mime(file.Name)!=null)listing.Files.Add(file);
+            }
         } catch(UnauthorizedAccessException) {} catch(IOException) {}
+        return listing;
+    }
+    static void AddFolderListing(FolderListing listing,string alreadyListed=null) {
+        var ids=new Dictionary<string,int>(StringComparer.OrdinalIgnoreCase);
+        for(int id=0;id<paths.Count;id++)ids[paths[id]]=id;
+        foreach(var file in listing.Files) {
+            if(String.Equals(file.Name,alreadyListed,StringComparison.OrdinalIgnoreCase))continue;
+            int id;
+            if(!ids.TryGetValue(file.FullName,out id)){id=paths.Count;paths.Add(file.FullName);}
+            entries.Add(new {path=file.Name,id,type=Mime(file.Name).Split(';')[0]});
+        }
+        directories.AddRange(listing.Directories);
+    }
+    static void Scan(string dir) {
+        initialFolderPending=false;
+        AddFolderListing(ReadFolder(dir));
+    }
+    static void SendManifest(HttpListenerContext c) {
+        if(folder!=null)visitedFolders.Add(folder);
+        var serializer=new JavaScriptSerializer { MaxJsonLength=int.MaxValue };
+        Reply(c,Encoding.UTF8.GetBytes(serializer.Serialize(new {
+            root=folder??"",initial=initial??"",files=entries,directories,truncated=false,
+            canUp=folder!=null&&Directory.GetParent(folder)!=null,folderPending=initialFolderPending
+        })),"application/json; charset=utf-8");
     }
     static void Reply(HttpListenerContext c, byte[] data, string type) { c.Response.ContentType=type; c.Response.Headers["Cache-Control"]="no-store"; c.Response.Headers["X-Content-Type-Options"]="nosniff"; c.Response.ContentLength64=data.Length; using(var s=c.Response.OutputStream) s.Write(data,0,data.Length); }
     static void Handle(HttpListenerContext c) { try { lastRequest=DateTime.UtcNow; string prefix="/"+token+"/", p=c.Request.Url.AbsolutePath; if(!p.StartsWith(prefix,StringComparison.Ordinal)) { c.Response.StatusCode=404;c.Response.Close();return; }
-        string route=p.Substring(prefix.Length); IntPtr owner=(route=="open"||route=="open-folder"||route=="choose-editor"||route=="native-open-with")?ViewerWindow():IntPtr.Zero; if(route=="") { Reply(c,Encoding.UTF8.GetBytes(html),"text/html; charset=utf-8");return; }
-        if(route=="math-renderer.js") { Reply(c,File.ReadAllBytes(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"math-renderer.js")),"text/javascript; charset=utf-8");return; }
+        string origin=c.Request.Headers["Origin"];if(origin!=null && origin!=c.Request.Url.GetLeftPart(UriPartial.Authority)){c.Response.StatusCode=403;c.Response.Close();return;}
+        string route=p.Substring(prefix.Length);if(WorkspaceRoute(c,route))return; IntPtr owner=(route=="open"||route=="open-folder"||route=="choose-editor"||route=="native-open-with")?ViewerWindow():IntPtr.Zero;
+        if(route=="") {
+            edgePageRequested=true;
+            string launchTitle=edgeStartupTitle;
+            string html=viewerPage.Value;
+            string page=darkTheme?html.Replace("<html lang=\"en\">","<html lang=\"en\" style=\"color-scheme:dark\">").Replace("name=\"theme-color\" content=\"#ffffff\"", "name=\"theme-color\" content=\"#202020\"").Replace("<body>","<body class=\"dark\">"):html;
+            if(launchTitle!=null) {
+                page=page.Replace("<title>MD/TXT EasyViewer</title>","<title>"+launchTitle+"</title>");
+            }
+            Reply(c,Encoding.UTF8.GetBytes(page),"text/html; charset=utf-8");return;
+        }
+        if(route=="math-renderer.js"||route=="document-format.js"||route=="inline-editor.js") { Reply(c,File.ReadAllBytes(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,route)),"text/javascript; charset=utf-8");return; }
         if(route=="icon.ico") { Reply(c,File.ReadAllBytes(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"app-icon.ico")),"image/x-icon");return; }
         if(route=="locales") {var list=new List<object>();if(Directory.Exists(LocaleDirectory)){foreach(string file in Directory.GetFiles(LocaleDirectory,"*.json")){string localeId=Path.GetFileNameWithoutExtension(file),json,name;if(TryLocale(localeId,out json,out name))list.Add(new {id=localeId,name=name});}}Reply(c,Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(list)),"application/json; charset=utf-8");return;}
         if(route.StartsWith("locale/",StringComparison.Ordinal)){string json,name;if(!TryLocale(route.Substring(7),out json,out name)){c.Response.StatusCode=404;c.Response.Close();return;}Reply(c,Encoding.UTF8.GetBytes(json),"application/json; charset=utf-8");return;}
-        if(route=="editors") { lock(gate){DiscoverEditors();RefreshSettings();var list=new List<object>();var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);string pinnedName;if(pinnedEditor!=null&&File.Exists(pinnedEditor)&&editors.TryGetValue(pinnedEditor,out pinnedName)){list.Add(new {path=pinnedEditor,name=pinnedName});names.Add(pinnedName);}foreach(var item in editors)if(File.Exists(item.Key)&&names.Add(item.Value))list.Add(new {path=item.Key,name=item.Value});Reply(c,Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(new {items=list,pinned=pinnedEditor,tabs=showTabs,dark=darkTheme,indexSearch=searchIndex,language=uiLanguage,sidebarWidth=sidebarWidth,sidebarCollapsed=sidebarCollapsed,tutorialNeeded=!tutorialDone})),"application/json; charset=utf-8");return;} }
+        if(route=="viewer-settings"&&c.Request.HttpMethod=="GET") {
+            lock(gate){SendJson(c,new {tabs=showTabs,dark=darkTheme,language=uiLanguage,sidebarWidth=sidebarWidth,sidebarCollapsed=sidebarCollapsed,tutorialNeeded=!tutorialDone});}
+            return;
+        }
+        if(route=="editors") { lock(gate){DiscoverEditors();RefreshSettings();var list=new List<object>();var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);string pinnedName;if(pinnedEditor!=null&&File.Exists(pinnedEditor)&&editors.TryGetValue(pinnedEditor,out pinnedName)){list.Add(new {path=pinnedEditor,name=pinnedName});names.Add(pinnedName);}foreach(var item in editors)if(File.Exists(item.Key)&&names.Add(item.Value))list.Add(new {path=item.Key,name=item.Value});Reply(c,Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(new {items=list,pinned=pinnedEditor,tabs=showTabs,dark=darkTheme,language=uiLanguage,sidebarWidth=sidebarWidth,sidebarCollapsed=sidebarCollapsed,tutorialNeeded=!tutorialDone})),"application/json; charset=utf-8");return;} }
         if(route=="native-open-with"&&c.Request.HttpMethod=="POST") { string selected;using(var reader=new StreamReader(c.Request.InputStream,Encoding.UTF8))selected=reader.ReadToEnd();string document;lock(gate){if(folder==null){c.Response.StatusCode=404;c.Response.Close();return;}document=Path.GetFullPath(Path.Combine(folder,selected.Replace('/','\\')));if(!paths.Contains(document)||!File.Exists(document)){c.Response.StatusCode=404;c.Response.Close();return;}}int result=0;var t=new Thread(()=>WithForegroundOwner(owner,()=>{var before=OpenWithWindows();FocusNewChooser(owner,before);var info=new OpenAsInfo{File=document,Class=null,Flags=4};result=SHOpenWithDialog(owner,ref info);}));t.SetApartmentState(ApartmentState.STA);t.Start();t.Join();if(result<0&&result!=unchecked((int)0x800704C7)){c.Response.StatusCode=500;c.Response.Close();return;}Reply(c,Encoding.UTF8.GetBytes("{}"),"application/json; charset=utf-8");return; }
         if(route=="tutorial-complete" && c.Request.HttpMethod=="POST") {lock(gate){SaveSettings(new Dictionary<string,object>{{"tutorialDone",true}});tutorialDone=true;}Reply(c,Encoding.UTF8.GetBytes("{}"),"application/json; charset=utf-8");return;}
-        if(route=="theme" && c.Request.HttpMethod=="POST") { string body;using(var reader=new StreamReader(c.Request.InputStream,Encoding.UTF8))body=reader.ReadToEnd();lock(gate){darkTheme=body=="dark";SaveSettings(new Dictionary<string,object>{{"dark",darkTheme}});}Reply(c,Encoding.UTF8.GetBytes("{}"),"application/json; charset=utf-8");return; }
-        if(route=="search-mode" && c.Request.HttpMethod=="POST") {string body;using(var reader=new StreamReader(c.Request.InputStream,Encoding.UTF8))body=reader.ReadToEnd();if(body!="index"&&body!="folder"){c.Response.StatusCode=400;c.Response.Close();return;}lock(gate){searchIndex=body=="index";SaveSettings(new Dictionary<string,object>{{"indexSearch",searchIndex}});}Reply(c,Encoding.UTF8.GetBytes("{}"),"application/json; charset=utf-8");return;}
+        if(route=="theme" && c.Request.HttpMethod=="POST") {
+            string mode=RequestBody(c);
+            if(mode!="light"&&mode!="dark"){c.Response.StatusCode=400;c.Response.Close();return;}
+            lock(gate){bool requestedDark=mode=="dark";SaveSettings(new Dictionary<string,object>{{"dark",requestedDark}});SetSavedTheme(requestedDark);}
+            SendJson(c,new {ok=true});return;
+        }
         if(route=="sidebar-collapsed" && c.Request.HttpMethod=="POST") {string body;using(var reader=new StreamReader(c.Request.InputStream,Encoding.UTF8))body=reader.ReadToEnd();if(body!="true"&&body!="false"){c.Response.StatusCode=400;c.Response.Close();return;}lock(gate){sidebarCollapsed=body=="true";SaveSettings(new Dictionary<string,object>{{"sidebarCollapsed",sidebarCollapsed}});}Reply(c,Encoding.UTF8.GetBytes("{}"),"application/json; charset=utf-8");return;}
         if(route=="sidebar-width" && c.Request.HttpMethod=="POST") {string body;using(var reader=new StreamReader(c.Request.InputStream,Encoding.UTF8))body=reader.ReadToEnd();int width;if(!Int32.TryParse(body,out width)||width<180||width>480){c.Response.StatusCode=400;c.Response.Close();return;}lock(gate){sidebarWidth=width;SaveSettings(new Dictionary<string,object>{{"sidebarWidth",sidebarWidth}});}Reply(c,Encoding.UTF8.GetBytes("{}"),"application/json; charset=utf-8");return;}
         if(route=="index-search" && c.Request.HttpMethod=="POST") { string query;using(var reader=new StreamReader(c.Request.InputStream,Encoding.UTF8))query=reader.ReadToEnd().Trim();if(query.Length==0||query.Length>256){c.Response.StatusCode=400;c.Response.Close();return;}var results=new List<object>();try{using(var connection=new OleDbConnection("Provider=Search.CollatorDSO;Extended Properties=\"Application=Windows\"")){connection.Open();using(var command=connection.CreateCommand()){string escaped=query.Replace("%","").Replace("_","").Replace("[","").Replace("]","").Replace("'","''");command.CommandText="SELECT System.ItemNameDisplay, System.ItemPathDisplay FROM SYSTEMINDEX WHERE (System.FileExtension = '.md' OR System.FileExtension = '.markdown' OR System.FileExtension = '.mdown' OR System.FileExtension = '.txt') AND System.ItemNameDisplay LIKE '%"+escaped+"%'";using(var rows=command.ExecuteReader()){while(rows.Read()){if(rows.IsDBNull(0)||rows.IsDBNull(1))continue;string name=rows.GetString(0),path=rows.GetString(1);if(name.IndexOf(query,StringComparison.OrdinalIgnoreCase)<0||!Path.IsPathRooted(path))continue;string hitId=Guid.NewGuid().ToString("N");lock(gate)indexHits[hitId]=path;results.Add(new {id=hitId,name=name,path=path});}}}}var serializer=new JavaScriptSerializer();serializer.MaxJsonLength=int.MaxValue;Reply(c,Encoding.UTF8.GetBytes(serializer.Serialize(results)),"application/json; charset=utf-8");}catch{c.Response.StatusCode=503;Reply(c,Encoding.UTF8.GetBytes("Could not query the Windows search index."),"text/plain; charset=utf-8");}return; }
         if(route=="index-open" && c.Request.HttpMethod=="POST") {string hitId;using(var reader=new StreamReader(c.Request.InputStream,Encoding.UTF8))hitId=reader.ReadToEnd();lock(gate){string selected;if(!indexHits.TryGetValue(hitId,out selected)||!File.Exists(selected)||Mime(selected)==null){c.Response.StatusCode=404;c.Response.Close();return;}folder=Path.GetDirectoryName(selected);initial=Path.GetFileName(selected);paths.Clear();entries.Clear();directories.Clear();Scan(folder);}route="manifest";}
         if(route=="choose-editor" && c.Request.HttpMethod=="POST") { string chosen=null;var t=new Thread(()=>WithForegroundOwner(owner,()=>{using(var d=new OpenFileDialog()){d.Title=NativeText("native_editor_title","Choose editor application");d.Filter=NativeText("native_exe_filter","Applications")+"|*.exe";d.CheckFileExists=true;if((owner==IntPtr.Zero?d.ShowDialog():d.ShowDialog(new DialogOwner(owner)))==DialogResult.OK)chosen=d.FileName;}}));t.SetApartmentState(ApartmentState.STA);t.Start();t.Join();if(chosen==null){c.Response.StatusCode=204;c.Response.Close();return;}lock(gate){editors[chosen]=Path.GetFileNameWithoutExtension(chosen);}Reply(c,Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(new {path=chosen,name=Path.GetFileNameWithoutExtension(chosen)})),"application/json; charset=utf-8");return; }
         if(route=="launch-editor"&&c.Request.HttpMethod=="POST") { string body;using(var reader=new StreamReader(c.Request.InputStream,Encoding.UTF8))body=reader.ReadToEnd();var data=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(body);string editor=Convert.ToString(data["editor"]),selected=Convert.ToString(data["file"]),document=null;bool remember=Convert.ToBoolean(data["remember"]);lock(gate){if(!editors.ContainsKey(editor)||!File.Exists(editor)){c.Response.StatusCode=404;Reply(c,Encoding.UTF8.GetBytes("{\"code\":\"editor_missing\"}"),"application/json; charset=utf-8");return;}if(folder!=null){string requested=Path.GetFullPath(Path.Combine(folder,selected.Replace('/','\\')));document=paths.Find(x=>String.Equals(x,requested,StringComparison.OrdinalIgnoreCase));}if(document==null||!File.Exists(document)){c.Response.StatusCode=404;Reply(c,Encoding.UTF8.GetBytes("{\"code\":\"document_missing\"}"),"application/json; charset=utf-8");return;}}try{StartEditor(editor,document);}catch(System.ComponentModel.Win32Exception error){string code=error.NativeErrorCode==1223?"editor_elevation_cancelled":"editor_start_failed";c.Response.StatusCode=500;Reply(c,Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(new {code=code})),"application/json; charset=utf-8");return;}catch{c.Response.StatusCode=500;Reply(c,Encoding.UTF8.GetBytes("{\"code\":\"editor_start_failed\"}"),"application/json; charset=utf-8");return;}if(remember){try{lock(gate){SaveSettings(new Dictionary<string,object>{{"editor",editor}});pinnedEditor=editor;}}catch{Reply(c,Encoding.UTF8.GetBytes("{\"warning\":\"editor_started_save_failed\"}"),"application/json; charset=utf-8");return;}}Reply(c,Encoding.UTF8.GetBytes("{}"),"application/json; charset=utf-8");return;}
-        if(route=="set-editor"&&c.Request.HttpMethod=="POST") { string body;using(var reader=new StreamReader(c.Request.InputStream,Encoding.UTF8))body=reader.ReadToEnd();var data=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(body);string editor=Convert.ToString(data["editor"]);bool remember=Convert.ToBoolean(data["remember"]);lock(gate){if(remember&&(!editors.ContainsKey(editor)||!File.Exists(editor))){c.Response.StatusCode=404;Reply(c,Encoding.UTF8.GetBytes("{\"code\":\"editor_missing\"}"),"application/json; charset=utf-8");return;}if(data.ContainsKey("tabs"))showTabs=Convert.ToBoolean(data["tabs"]);if(data.ContainsKey("indexSearch"))searchIndex=Convert.ToBoolean(data["indexSearch"]);if(data.ContainsKey("dark"))darkTheme=Convert.ToBoolean(data["dark"]);if(data.ContainsKey("language")){string json,name,candidate=Convert.ToString(data["language"]);if(!TryLocale(candidate,out json,out name)){c.Response.StatusCode=400;c.Response.Close();return;}uiLanguage=candidate;}string chosen=remember?editor:null;var changes=new Dictionary<string,object>{{"editor",chosen}};if(data.ContainsKey("tabs"))changes["tabs"]=showTabs;if(data.ContainsKey("indexSearch"))changes["indexSearch"]=searchIndex;if(data.ContainsKey("dark"))changes["dark"]=darkTheme;if(data.ContainsKey("language"))changes["language"]=uiLanguage;SaveSettings(changes);pinnedEditor=chosen;}Reply(c,Encoding.UTF8.GetBytes("{}"),"application/json; charset=utf-8");return;}
+        if(route=="set-editor"&&c.Request.HttpMethod=="POST") { string body;using(var reader=new StreamReader(c.Request.InputStream,Encoding.UTF8))body=reader.ReadToEnd();var data=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(body);string editor=Convert.ToString(data["editor"]);bool remember=Convert.ToBoolean(data["remember"]);lock(gate){if(remember&&(!editors.ContainsKey(editor)||!File.Exists(editor))){c.Response.StatusCode=404;Reply(c,Encoding.UTF8.GetBytes("{\"code\":\"editor_missing\"}"),"application/json; charset=utf-8");return;}if(data.ContainsKey("tabs"))showTabs=Convert.ToBoolean(data["tabs"]);bool requestedDark=data.ContainsKey("dark")?Convert.ToBoolean(data["dark"]):darkTheme;if(data.ContainsKey("language")){string json,name,candidate=Convert.ToString(data["language"]);if(!TryLocale(candidate,out json,out name)){c.Response.StatusCode=400;c.Response.Close();return;}uiLanguage=candidate;}string chosen=remember?editor:null;var changes=new Dictionary<string,object>{{"editor",chosen}};if(data.ContainsKey("tabs"))changes["tabs"]=showTabs;if(data.ContainsKey("dark"))changes["dark"]=requestedDark;if(data.ContainsKey("language"))changes["language"]=uiLanguage;SaveSettings(changes);SetSavedTheme(requestedDark);pinnedEditor=chosen;}Reply(c,Encoding.UTF8.GetBytes("{}"),"application/json; charset=utf-8");return;}
 
-        if(route=="open" && c.Request.HttpMethod=="POST") { string chosen=null; var dialogThread=new Thread(()=>{using(var dialog=new OpenFileDialog()){dialog.Title=NativeText("native_open_title","Open document");dialog.Filter=NativeText("native_file_filter","Markdown and text files")+"|*.md;*.markdown;*.mdown;*.txt";dialog.CheckFileExists=true;if((owner==IntPtr.Zero?dialog.ShowDialog():dialog.ShowDialog(new DialogOwner(owner)))==DialogResult.OK)chosen=dialog.FileName;}});dialogThread.SetApartmentState(ApartmentState.STA);dialogThread.Start();dialogThread.Join();if(chosen==null){c.Response.StatusCode=204;c.Response.Close();return;}lock(gate){folder=Path.GetDirectoryName(chosen);initial=Path.GetFileName(chosen);paths.Clear();entries.Clear();directories.Clear();Scan(folder);}route="manifest"; }
+        if(route=="open" && c.Request.HttpMethod=="POST") { string chosen=null; var dialogThread=new Thread(()=>{using(var dialog=new OpenFileDialog()){dialog.Title=NativeText("native_open_title","Open document");dialog.Filter=NativeText("native_file_filter","Markdown and text files")+"|*.md;*.markdown;*.mdown;*.txt;*.pdf";dialog.CheckFileExists=true;if((owner==IntPtr.Zero?dialog.ShowDialog():dialog.ShowDialog(new DialogOwner(owner)))==DialogResult.OK)chosen=dialog.FileName;}});dialogThread.SetApartmentState(ApartmentState.STA);dialogThread.Start();dialogThread.Join();if(chosen==null){c.Response.StatusCode=204;c.Response.Close();return;}lock(gate){folder=Path.GetDirectoryName(chosen);initial=Path.GetFileName(chosen);paths.Clear();entries.Clear();directories.Clear();Scan(folder);}route="manifest"; }
         if(route=="open-folder" && c.Request.HttpMethod=="POST") { string chosen=null;var t=new Thread(()=>{using(var dialog=new FolderBrowserDialog()){dialog.Description="Choose a folder";if((owner==IntPtr.Zero?dialog.ShowDialog():dialog.ShowDialog(new DialogOwner(owner)))==DialogResult.OK)chosen=dialog.SelectedPath;}});t.SetApartmentState(ApartmentState.STA);t.Start();t.Join();if(chosen==null){c.Response.StatusCode=204;c.Response.Close();return;}lock(gate){folder=chosen;initial="";paths.Clear();entries.Clear();directories.Clear();Scan(folder);}route="manifest"; }
         if(route=="open-tab" && c.Request.HttpMethod=="POST") { string selected;using(var reader=new StreamReader(c.Request.InputStream,Encoding.UTF8))selected=reader.ReadToEnd();lock(gate){selected=Path.GetFullPath(selected.Replace('/','\\'));if(!openedDocuments.Contains(selected)||!File.Exists(selected)){c.Response.StatusCode=404;c.Response.Close();return;}folder=Path.GetDirectoryName(selected);initial=Path.GetFileName(selected);paths.Clear();entries.Clear();directories.Clear();Scan(folder);}route="manifest"; }
         if(route=="resolve" && c.Request.HttpMethod=="POST") { string body;using(var reader=new StreamReader(c.Request.InputStream,Encoding.UTF8))body=reader.ReadToEnd();var j=new JavaScriptSerializer();var req=j.Deserialize<Dictionary<string,string>>(body);lock(gate){string baseName=req["base"],link=Uri.UnescapeDataString(req["link"].Split('#')[0].Split('?')[0]);if(folder==null||Path.IsPathRooted(link)||link.Contains(":")){c.Response.StatusCode=404;c.Response.Close();return;}string baseFile=Path.GetFullPath(Path.Combine(folder,baseName.Replace('/','\\')));if(!paths.Contains(baseFile)){c.Response.StatusCode=404;c.Response.Close();return;}string target=Path.GetFullPath(Path.Combine(Path.GetDirectoryName(baseFile),link.Replace('/','\\')));string type=Mime(target);if(type==null||!File.Exists(target)||(File.GetAttributes(target)&FileAttributes.ReparsePoint)!=0){c.Response.StatusCode=404;c.Response.Close();return;}int index=paths.IndexOf(target);if(index<0){index=paths.Count;paths.Add(target);}Reply(c,Encoding.UTF8.GetBytes(j.Serialize(new {id=index,type=type.Split(';')[0]})),"application/json; charset=utf-8");return;} }
@@ -99,33 +187,65 @@ static class MarkdownViewer {
         if(route=="up" && c.Request.HttpMethod=="POST") { lock(gate){var parent=folder==null?null:Directory.GetParent(folder);if(parent!=null){folder=parent.FullName;initial="";paths.Clear();entries.Clear();directories.Clear();Scan(folder);}}route="manifest"; }
         if(route=="keep-document" && c.Request.HttpMethod=="POST") {string selected;using(var reader=new StreamReader(c.Request.InputStream,Encoding.UTF8))selected=reader.ReadToEnd();lock(gate){selected=Path.GetFullPath(selected.Replace('/','\\'));if(!openedDocuments.Contains(selected)||!File.Exists(selected)||Mime(selected)==null){c.Response.StatusCode=404;c.Response.Close();return;}int documentId=paths.FindIndex(x=>String.Equals(x,selected,StringComparison.OrdinalIgnoreCase));if(documentId<0){documentId=paths.Count;paths.Add(selected);}Reply(c,Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(new {id=documentId,type=Mime(selected).Split(';')[0]})),"application/json; charset=utf-8");return;}}
         if(route=="folder-history" && c.Request.HttpMethod=="POST") {string requested;using(var reader=new StreamReader(c.Request.InputStream,Encoding.UTF8))requested=reader.ReadToEnd();lock(gate){if(!visitedFolders.Contains(requested)||!Directory.Exists(requested)||(File.GetAttributes(requested)&FileAttributes.ReparsePoint)!=0){c.Response.StatusCode=404;c.Response.Close();return;}folder=requested;initial="";paths.Clear();entries.Clear();directories.Clear();Scan(folder);}route="manifest";}
-        if(route=="manifest") { lock(gate) { if(folder!=null)visitedFolders.Add(folder); var j=new JavaScriptSerializer(); j.MaxJsonLength=int.MaxValue; Reply(c,Encoding.UTF8.GetBytes(j.Serialize(new { root=folder??"", initial=initial??"", files=entries, directories=directories, truncated=false, canUp=folder!=null && Directory.GetParent(folder)!=null })),"application/json; charset=utf-8"); } return; }
-        int id; if(route.StartsWith("file/") && int.TryParse(route.Substring(5),out id)) { lock(gate) { if(id>=0 && id<paths.Count) { string file=paths[id];byte[] contents=File.ReadAllBytes(file);if(Mime(file).StartsWith("text/"))openedDocuments.Add(file);Reply(c,contents,Mime(file));return; } } }
+        if(route=="manifest") { lock(gate)SendManifest(c);return; }
+        if(route=="startup-folder"&&c.Request.HttpMethod=="GET") {
+            string dir;
+            lock(gate)dir=initialFolderPending?folder:null;
+            var listing=dir==null?null:ReadFolder(dir);
+            lock(gate) {
+                if(initialFolderPending&&listing!=null) {
+                    AddFolderListing(listing,entries.Count>0?initial:null);
+                    initialFolderPending=false;
+                }
+                SendManifest(c);
+            }
+            return;
+        }
+        int id; if(route.StartsWith("file/") && int.TryParse(route.Substring(5),out id)) { lock(gate) { if(id>=0 && id<paths.Count) { string file=paths[id];byte[] contents=File.ReadAllBytes(file);openedDocuments.Add(file);Reply(c,contents,Mime(file));return; } } }
         c.Response.StatusCode=404;c.Response.Close();
     } catch { try { c.Response.StatusCode=404;c.Response.Close(); } catch {} } }
     [STAThread] static void Main(string[] args) { try {
         string target=args.Length>0?Path.GetFullPath(args[0]):null;
+        if(!AcquireInstance(target,Array.IndexOf(args,"--new-window")>=0))return;
+        foreach(string arg in args){if(arg.StartsWith("--handoff=")&&Regex.IsMatch(arg.Substring(10),"\\A[a-f0-9]{32}\\z"))handoffTicket=Path.Combine(Path.GetDirectoryName(SettingsPath),"handoff-"+arg.Substring(10));}
         if(target!=null && File.Exists(target)) { folder=Path.GetDirectoryName(target); initial=Path.GetFileName(target); }
         else if(target!=null && Directory.Exists(target)) { folder=target; initial=""; }
         else { folder=Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);if(String.IsNullOrEmpty(folder)||!Directory.Exists(folder))folder=null; initial=""; }
-        if(folder!=null){folder=Path.GetFullPath(folder); Scan(folder);} EnsureInitialSettings();InitEditors();token=Guid.NewGuid().ToString("N");
-        string source=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"index.html"); html=File.ReadAllText(source,Encoding.UTF8);
-        string bootstrap=@"<script>function loadManifest(data){files.clear();root=data.root;current='';history=[];for(const f of data.files){const url='file/'+f.id;files.set(f.path,{type:f.type,url:url,text:()=>fetch(url).then r=>r})}document.getElementById('folderName').textContent=root;document.getElementById('up').hidden=!data.canUp;const note=document.getElementById('scanNote');note.hidden=!data.truncated;note.textContent='Some folders are not shown. Open a closer folder.';drawTree();const first=files.has(data.initial)?data.initial:[...files.keys()].find(p=>/\.(md|markdown|mdown|txt)$/i.test(p));if(first)openFile(first,false);else document.getElementById('main').innerHTML='<div class=""welcome""><h1>No documents found</h1><p>Choose another folder.</p></div>'}fetch('manifest').then(r=>r.json()).then(loadManifest).catch(()=>{document.getElementById('folderName').textContent='Could not read folder'});document.getElementById('up').onclick=async()=>{const b=document.getElementById('up');b.disabled=true;try{const r=await fetch('up',{method:'POST',body:current});if(!r.ok)throw Error();loadManifest(await r.json())}catch(e){alert('Could not read the parent folder.')}finally{b.disabled=false}};</script>";
-        bootstrap=bootstrap.Replace("fetch(url).then r=>r", "fetch(url).then(r=>{if(!r.ok)throw new Error('Could not read the file');return r.text()})");
-        bootstrap=bootstrap.Replace("function loadManifest(data)","async function loadManifest(data,newTab=false,fromFolderHistory=false)").Replace("if(first)openFile(first,false);","if(first)await openFile(first,false,'',newTab);");
-        bootstrap=bootstrap.Replace("textContent=root;", "textContent=root||'No document open';").Replace("else document.getElementById('main').innerHTML=", "else if(data.root) document.getElementById('main').innerHTML=");
-        bootstrap=bootstrap.Replace("async function loadManifest(data,newTab=false,fromFolderHistory=false){files.clear();", "async function loadManifest(data,newTab=false,fromFolderHistory=false){desktopMode=true;if(!fromFolderHistory)recordFolder(data.root);maybeStartTutorial();desktopDirectories=data.directories||[];desktopCanUp=data.canUp;files.clear();")
-            .Replace("document.getElementById('up').hidden=!data.canUp;", "document.getElementById('up').hidden=true;")
-            .Replace("const first=files.has(data.initial)?data.initial:[...files.keys()].find(p=>/\\.(md|markdown|mdown|txt)$/i.test(p));", "const first=files.has(data.initial)?data.initial:null;")
-            .Replace("<h1>No documents found</h1><p>Choose another folder.</p>", "<h1>'+esc(t('browse_heading'))+'</h1><p>'+esc(t('browse_desc'))+'</p>");
-        bootstrap=bootstrap.Replace("else if(data.root) document.getElementById('main').innerHTML=", "else if(activeDocument){try{const response=await fetch('keep-document',{method:'POST',body:activeDocument});if(!response.ok)throw Error();const item=await response.json(),path=documentPathFromRoot(root,activeDocument),url='file/'+item.id;files.set(path,{type:item.type,url:url,text:()=>fetch(url).then(r=>{if(!r.ok)throw Error();return r.text()})});const scroll=document.getElementById('main').scrollTop;await openFile(path,false);document.getElementById('main').scrollTop=scroll}catch{current='';document.getElementById('main').innerHTML='<div class=\"welcome error\">'+esc(t('document_missing'))+'</div>'}}else if(data.root) document.getElementById('main').innerHTML=");
-        bootstrap=bootstrap.Replace("alert('Could not open the file.')","alert(t('open_error'))").Replace("alert('Could not open the folder.')","alert(t('folder_error'))").Replace("alert('Could not read the parent folder.')","alert(t('parent_error'))").Replace("textContent='Could not read folder'","textContent=t('folder_error')");
-        bootstrap=bootstrap.Replace("</script>","document.getElementById('folderInput').addEventListener('change',()=>{document.getElementById('up').hidden=true;document.getElementById('scanNote').hidden=true});const openButton=document.getElementById('openFile');openButton.hidden=false;document.getElementById('editFile').hidden=false;openButton.onclick=async()=>{openButton.disabled=true;try{const r=await fetch('open',{method:'POST'});if(r.status===204)return;if(!r.ok)throw Error();loadManifest(await r.json())}catch(e){alert(t('open_error'))}finally{openButton.disabled=false}};</script>");
-        bootstrap=bootstrap.Replace("</script>","document.getElementById('folderInput').addEventListener('change',()=>{desktopMode=false;drawTree()});document.getElementById('tree').addEventListener('click',async e=>{const parent=e.target.closest('[data-parent]'),dir=e.target.closest('[data-dir]');if(!parent&&!dir)return;try{const r=await fetch(parent?'up':'browse',{method:'POST',body:dir?dir.dataset.dir:''});if(!r.ok)throw Error();document.getElementById('search').value='';loadManifest(await r.json())}catch(err){alert(t('folder_error'))}});</script>");
-        html=html.Replace("</head>","<link rel=\"icon\" href=\"icon.ico\"></head>").Replace("</body>",bootstrap+"</body>");
+        if(folder!=null) {
+            folder=Path.GetFullPath(folder);
+            initialFolderPending=true;
+            string type=String.IsNullOrEmpty(initial)?null:Mime(initial);
+            try {
+                if(type!=null&&(File.GetAttributes(target)&FileAttributes.ReparsePoint)==0) {
+                    paths.Add(target);
+                    entries.Add(new {path=initial,id=0,type=type.Split(';')[0]});
+                }
+            } catch(UnauthorizedAccessException) {} catch(IOException) {}
+        }
+        EnsureInitialSettings();LoadViewerSettings();token=Guid.NewGuid().ToString("N");
         var socket=new TcpListener(IPAddress.Loopback,0);socket.Start();int port=((IPEndPoint)socket.LocalEndpoint).Port;socket.Stop();server=new HttpListener();server.Prefixes.Add("http://127.0.0.1:"+port+"/");server.Start();
         string edge=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),@"Microsoft\Edge\Application\msedge.exe");if(!File.Exists(edge))throw new Exception("Microsoft Edge was not found.");
-        string viewerProfile=PrepareViewerProfile();Process.Start(new ProcessStartInfo(edge,"--user-data-dir=\""+viewerProfile+"\" --app=http://127.0.0.1:"+port+"/"+token+"/"){UseShellExecute=false});
-        while(DateTime.UtcNow-lastRequest<TimeSpan.FromHours(12)) { var pending=server.BeginGetContext(null,null); while(!pending.AsyncWaitHandle.WaitOne(30000) && DateTime.UtcNow-lastRequest<TimeSpan.FromHours(12)) {} if(DateTime.UtcNow-lastRequest>=TimeSpan.FromHours(12))break; var c=server.EndGetContext(pending); ThreadPool.QueueUserWorkItem(_=>Handle(c)); } server.Close();
-    } catch(Exception e) { MessageBox.Show(e.Message,"MD/TXT EasyViewer",MessageBoxButtons.OK,MessageBoxIcon.Error); } }
+        string url="http://127.0.0.1:"+port+"/"+token+"/";
+        if(ownsInstance)File.WriteAllText(endpointFile,url);
+        if(Array.IndexOf(args,"--test-server")>=0){ServeRequests();return;}
+        var listener=new Thread(ServeRequests) { IsBackground=true };
+        listener.Start();
+        RunViewerWindow(edge,url,listener);
+    } catch(Exception e) { MessageBox.Show(e.Message,"MD/TXT EasyViewer",MessageBoxButtons.OK,MessageBoxIcon.Error); } finally {if(server!=null)server.Close();ReleaseInstance();} }
+
+    static bool ViewerConnected() {
+        return BrowserWindowId != 0 || DateTime.UtcNow-heartbeat<TimeSpan.FromSeconds(sawHeartbeat?90:120);
+    }
+    static void ServeRequests() {
+        try {
+            while(ViewerConnected()) {
+                var pending=server.BeginGetContext(null,null);
+                using(var ready=pending.AsyncWaitHandle){while(ViewerConnected()&&!ready.WaitOne(1000)){} }
+                if(!ViewerConnected())break;
+                var request=server.EndGetContext(pending);
+                ThreadPool.QueueUserWorkItem(_=>Handle(request));
+            }
+        } catch(HttpListenerException) {} catch(ObjectDisposedException) {}
+        finally {server.Close();}
+    }
 }

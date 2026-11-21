@@ -1,0 +1,25 @@
+name: Windows validation
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: windows-latest
+    steps:
+      # Use runner-provided Git, PowerShell, .NET Framework and Node only.
+      # No downloaded actions, packages, or installation scripts.
+      - name: Check out the exact event commit
+        shell: pwsh
+        env:
+          REPOSITORY: ${{ github.repository }}
+          REVISION: ${{ github.sha }}
+        run: |
+          git init .
+          git remote add origin "https://github.com/$env:REPOSITORY.git"
+          git fetch --depth=1 origin $env:REVISION
+          if ($LASTEXITCODE -ne 0) { throw 'Fetch failed' }
+          git checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Checkout failed' }
+      - name: Build and test
+        shell: pwsh
+        run: ./scripts/test.ps1

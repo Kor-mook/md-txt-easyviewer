@@ -27,6 +27,9 @@ function renderMath(source,display=false,nesting=0){
  }
  function atom(){whitespace();if(pos>=raw.length)throw Error('missing operand');const ch=raw[pos++];if(ch==='{'){const result=sequence('}');if(raw[pos]!=='}')throw Error('unclosed group');pos++;return '<mrow>'+result+'</mrow>'}if(ch==='}')throw Error('unexpected group');if(ch==='\\'){const match=raw.slice(pos).match(/^[A-Za-z]+|^./);if(!match)throw Error('missing command');const cmd=match[0];pos+=cmd.length;
  if(cmd==='begin')return environment();
+ if(cmd==='underline')return '<munder accentunder="true">'+group()+'<mo>_</mo></munder>';
+ if(cmd==='overset'||cmd==='underset'){const annotation=group(),base=group(),tag=cmd==='overset'?'mover':'munder';return '<'+tag+'>'+base+annotation+'</'+tag+'>';}
+
  if(cmd==='binom'||cmd==='dbinom'||cmd==='tbinom')return '<mrow><mo>(</mo><mfrac linethickness="0">'+group()+group()+'</mfrac><mo>)</mo></mrow>';
  if(cmd==='frac'||cmd==='dfrac'||cmd==='tfrac')return '<mfrac>'+group()+group()+'</mfrac>';
  if(cmd==='sqrt'){whitespace();let index='';if(raw[pos]==='['){pos++;index=sequence(']');if(raw[pos]!==']')throw Error('missing root index');pos++}const operand=group();return index?'<mroot>'+operand+'<mrow>'+index+'</mrow></mroot>':'<msqrt>'+operand+'</msqrt>'}

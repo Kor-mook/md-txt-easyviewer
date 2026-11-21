@@ -7,11 +7,15 @@
 - **Open documents quickly** — browse a file and its surrounding folders.
 - **See saved changes automatically** — updates from an external editor appear in the open document.
 - **Read in tabs** — open multiple files and switch between them easily.
+- **Rounded toolbar controls** — tabs and buttons share a 32px height. Documents open ready to type. The controls after Print toggle Reading mode and open the external editor menu.
 - **Add languages** — extend the interface with your own JSON language files.
+- **Plain TXT** — read and edit text files as written. Markdown files support formatted tables and equations.
 
 ## Why this project?
 
 Reading a Markdown or text file should not require navigating an editor interface. This project explores a lightweight reading experience with nearby files readily available and saved edits reflected in the viewer.
+
+The app toolbar follows the light/dark theme. The outer Edge title bar does not yet follow the app theme; this remains part of the unfinished native window work.
 
 ## Implementation and design
 
@@ -25,37 +29,37 @@ While working on distribution, I also got to experience packaging an app as MSIX
 
 ## Validation
 
-Viewer and installer builds were checked on Windows. Edge-based checks covered tab and folder navigation, sidebar state, live updates, common equations, and Markdown character handling. Installation file copying and app registration were checked in an isolated test location. An automated test suite and CI are not yet included in this repository.
+The viewer build was checked on Windows. Edge-based checks covered tab and folder navigation, sidebar state, live updates, common equations, and Markdown character handling. Installation file copying and app registration were checked in an isolated test location. Document-store, renderer and Edge integration tests now pass 39 local checks. A Windows CI workflow is included but has not run remotely.
 
-## Download
+## Install and update
 
-[**Download for Windows**](https://github.com/Kor-mook/md-txt-easyviewer/releases/latest/download/MD-TXT-EasyViewer-Setup.exe)
+[**Install from Microsoft Store**](https://apps.microsoft.com/detail/9NH6VL2C69ZL)
 
-[**View on Microsoft Store**](https://apps.microsoft.com/detail/9NH6VL2C69ZL) — Store availability depends on certification and publication.
+MD/TXT EasyViewer is distributed exclusively through Microsoft Store. Install and update through the Store; uninstall through Windows Apps settings. Windows and Microsoft Edge are required. Availability depends on Store certification and publication.
 
-Run the downloaded installer. It includes the application files and does not require an internet connection during installation. It installs for the current user and registers an app choice without changing the current default.
+Open **Settings → About this app** to see the current version. **Check for updates in Microsoft Store** opens this app’s Store page, where you can check available updates. The button does not query the latest version or install updates itself.
 
-The current build is unsigned and Windows may display a warning. Windows and Microsoft Edge are required.
+Microsoft handles signing of the Store-distributed MSIX package. GitHub provides source code and development documentation, rather than a standalone EXE installer as the primary download.
 
-## Add a language
+## Languages
 
-English is the default; Korean is included. With the GitHub installer, you can add another language without changing the application code: copy `src/viewer/locales/en.json` and translate the `name` and `strings` values. Save it as UTF-8 JSON in the installed application's `%LOCALAPPDATA%/Programs/MDTXEasyViewer/locales/` folder, using a file name such as `fr.json`. Open Settings to select it. File names must contain only letters, numbers, hyphens, or underscores (up to 40 characters). Missing strings fall back to English. Native Windows dialogs and setup messages may not use the selected language. Adding language files to the Microsoft Store package has not yet been verified.
+English and Korean are included. To contribute a translation, copy `src/viewer/locales/en.json` and translate `name` and `strings`. Missing strings fall back to English. Do not modify the Store installation directory. Loading user translations from a separate writable directory is not yet verified.
 
 ## Build
 
 A Windows machine with the .NET Framework 4.x C# compiler is required. From the repository root:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-msix.ps1
 ```
 
-The outputs are `build/viewer/MarkdownViewer.exe` and `build/MD-TXT-EasyViewer-Setup.exe`. The `build/` directory is ignored by Git. The build does not install or download external packages.
+The Store submission MSIX is generated in `build/store/`. Run `scripts/build.ps1` for a local development viewer only. `src/store/AppxManifest.xml` is the version source for both the executable and package. `build/` is ignored by Git; no external packages are downloaded. See the [Store guide](src/store/README.md) for submission and validation steps.
 
 ## Project layout
 
 ```text
 src/viewer/       Viewer source and language files
-src/installer/    Single-file installer and installation script
+src/store/        Microsoft Store package manifest
 assets/           Application icon
 scripts/          Build script
 USER_GUIDE.md     English user guide
@@ -64,15 +68,22 @@ USER_GUIDE.md     English user guide
 
 ## Limitations and next steps
 
-- Add a shortcut in Settings to Windows default app settings for `.md` and `.txt` files.
-- Open Markdown files launched while the app is running as new tabs in the existing window; allow tabs to be dragged out into separate windows.
-- Open PDF files by dragging and dropping them into the app.
-- Create a Discord channel for feedback and add a Discord icon in Settings linking to it.
-- Reorganize the Settings screen for a cleaner layout.
-- Windows-wide search only covers files indexed by Windows Search.
-- Markdown and LaTeX support are incomplete; unsupported equations are displayed as source.
-- Improve uninstall and update handling, background process cleanup, and verification on clean Windows installations.
-- Add automated tests and CI, and evaluate code signing.
+Priority order is retained below. As of 2026-11-18, implementation and validation status are recorded in [DEVELOPMENT.md](DEVELOPMENT.md). A native custom window, Store installation/upgrade validation and actual Discord channel creation remain unfinished.
+
+1. **[Implemented / locally tested] Built-in editing and saving:** Edit Markdown and TXT files inside the app and save with `Ctrl+S`. Include Markdown source editing and preview, unsaved-change indicators, confirmation when closing unsaved tabs or windows, and conflict handling for external file changes.
+2. **[Native window pending] Clean custom window UI:** Integrate the title bar, document tabs, and window controls into a custom window UI, with support for moving, resizing, minimizing, maximizing, and closing the window.
+3. **[Implemented / locally tested] Open files in the existing window:** Open Markdown files launched while the app is running as new tabs in the existing window.
+4. **[Local tests pass / remote CI pending] Automated tests and CI:** Add automated tests and CI for core behavior, including editing, saving, external-change conflicts, and window/tab operations. Validate each feature alongside its implementation.
+5. **[Cleanup improved] Process lifecycle:** Validate background shutdown and suspend/resume behavior. Microsoft Store handles distribution signing.
+6. **[Version and Store link implemented] Store installation and updates:** Settings shows the current version and links to the Store for updates. Actual Store installation, upgrade and removal validation remains pending.
+7. **[Implemented / interactive validation pending] Detach tabs into windows:** Allow tabs to be dragged out into separate windows.
+8. **[Implemented] Settings layout:** Reorganize the Settings screen for a cleaner layout.
+9. **[Incremental support tested] Markdown and LaTeX support:** Expand syntax support and address rendering errors.
+10. **[Implemented / manual validation pending] Default app settings shortcut:** Add a shortcut in Settings to Windows default app settings for `.md` and `.txt` files.
+11. **[Implemented / drop path tested] PDF drag and drop:** Open PDF files by dragging and dropping them into the app.
+12. **[App link implemented / channel not created] Discord feedback channel:** Create a Discord channel for feedback and add a linking icon in Settings.
+
+Windows-wide search only covers files indexed by Windows Search. Markdown and LaTeX support are currently incomplete; unsupported equations are displayed as source.
 
 The application reads local files through a loopback HTTP server. See the [English user guide](USER_GUIDE.md) or [Korean user guide](사용법.txt) for more details.
 

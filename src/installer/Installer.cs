@@ -8,7 +8,7 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("MD/TXT EasyViewer Setup")]
 [assembly: AssemblyProduct("MD/TXT EasyViewer")]
 [assembly: AssemblyDescription("Markdown and text viewer installer")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 static class Installer {
     [STAThread] static int Main() {
         string title="MD/TXT EasyViewer Setup";
