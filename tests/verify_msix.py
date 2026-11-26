@@ -20,7 +20,7 @@ ns = {
     'b': 'http://schemas.microsoft.com/appx/2010/blockmap',
 }
 logos = {'StoreLogo': 50, 'Square44x44Logo': 44, 'Square150x150Logo': 150}
-expected = {'app-icon.ico', 'index.html', 'MarkdownViewer.exe', 'math-renderer.js','document-format.js','inline-editor.js', 'workspace.js', 'workspace.css',
+expected = {'app-icon.ico', 'index.html', 'MarkdownViewer.exe', 'math-renderer.js','document-format.js','inline-editor.js', 'workspace.js', 'outline.js', 'workspace.css',
             'USER_GUIDE.md', '사용법.txt',
             'AppxManifest.xml', 'AppxBlockMap.xml', '[Content_Types].xml'}
 for locale in (project/'src'/'viewer'/'locales').glob('*.json'):
@@ -58,7 +58,7 @@ with zipfile.ZipFile(package) as archive:
             assert b64encode(sha256(data[i*65536:(i+1)*65536]).digest()).decode() == block.attrib['Hash'], name
         covered.add(name)
     assert covered == expected - {'AppxBlockMap.xml', '[Content_Types].xml'}
-    for name in sorted({'MarkdownViewer.exe','index.html','math-renderer.js','document-format.js','inline-editor.js', 'workspace.js', 'workspace.css','app-icon.ico','USER_GUIDE.md','사용법.txt'} | {n for n in expected if n.startswith('locales/')}):
+    for name in sorted({'MarkdownViewer.exe','index.html','math-renderer.js','document-format.js','inline-editor.js', 'workspace.js', 'outline.js', 'workspace.css','app-icon.ico','USER_GUIDE.md','사용법.txt'} | {n for n in expected if n.startswith('locales/')}):
         assert archive.read(quote(name, safe='/')) == (project/'build'/'viewer'/name).read_bytes(), name
     print('PASS: identity, publisher, file associations, logos, contents, and SHA-256 block map')
     print('SHA-256:',sha256(package.read_bytes()).hexdigest())

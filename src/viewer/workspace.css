@@ -61,7 +61,8 @@ button, .tab, input, select {
         opacity var(--motion-control) ease, scale var(--motion-control) var(--motion-ease);
 }
 
-button:active:not(:disabled) { scale: .96; }
+/* The outline thumb is dragged along its rail; scaling it would shift it off the rail ends. */
+button:active:not(:disabled):not(#outlineToggle) { scale: .96; }
 
 .layout { transition: grid-template-columns var(--motion-panel) var(--motion-ease); }
 .layout:has(> .sidebar-resize.dragging) { transition: none; }

@@ -6,7 +6,7 @@
          IgnorableNamespaces="uap uap3 rescap">
   <Identity Name="Forcomfortable.MDTXTEasyViewer"
             Publisher="CN=5435422F-01CB-4C60-B567-0F6B7B47DFF0"
-            Version="0.1.2.0" ProcessorArchitecture="x64" />
+            Version="0.1.3.0" ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>MD/TXT EasyViewer</DisplayName>
     <PublisherDisplayName>Kor-mook</PublisherDisplayName>
