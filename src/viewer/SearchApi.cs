@@ -130,7 +130,9 @@ static partial class MarkdownViewer {
         return false;
     }
 
-    // Breadth-first walk of several roots in turn, so one huge folder cannot starve the others. Returns true when a limit cut the walk short.
+    // Breadth-first walk of several roots in turn, so one huge folder cannot starve the others.
+    // Returns true only when the result limit cut the list short. Time, depth and entry limits stop the walk
+    // silently: they are hit by most searches in a large profile, and the index usually covers those places.
     static bool ScanForSearch(List<string> roots,List<string> terms,int epoch,List<SearchHit> found) {
         var queues=new List<Queue<KeyValuePair<string,int>>>();
         foreach(string root in roots) {
@@ -148,17 +150,18 @@ static partial class MarkdownViewer {
                 if(queue.Count==0)continue;
                 more=true;
                 if(epoch!=searchEpoch)return truncated;
-                if(found.Count>=SearchScanLimit||clock.ElapsedMilliseconds>=SearchScanMilliseconds||directoriesRead>=SearchMaxDirectories||entriesRead>=SearchMaxEntries)return true;
+                if(found.Count>=SearchScanLimit)return true;
+                if(clock.ElapsedMilliseconds>=SearchScanMilliseconds||directoriesRead>=SearchMaxDirectories||entriesRead>=SearchMaxEntries)return truncated;
                 var item=queue.Dequeue();
                 if(!seen.Add(item.Key))continue;
                 directoriesRead++;
                 try {
                     foreach(var entry in new DirectoryInfo(item.Key).EnumerateFileSystemInfos()) {
-                        if((++entriesRead&255)==0&&(clock.ElapsedMilliseconds>=SearchScanMilliseconds||epoch!=searchEpoch)){truncated=true;break;}
+                        if((++entriesRead&255)==0&&(clock.ElapsedMilliseconds>=SearchScanMilliseconds||epoch!=searchEpoch))break;
                         var file=entry as FileInfo;
                         if(file==null) {
                             if(SkipSearchDirectory(entry))continue;
-                            if(item.Value>=SearchMaxDepth){truncated=true;continue;}
+                            if(item.Value>=SearchMaxDepth)continue;
                             queue.Enqueue(new KeyValuePair<string,int>(entry.FullName,item.Value+1));
                         } else if((file.Attributes&(FileAttributes.ReparsePoint|FileAttributes.Hidden|FileAttributes.System))==0&&IsSearchDocument(file.Name)&&NameHasAllTerms(file.Name,terms)) {
                             found.Add(new SearchHit{FullPath=file.FullName,Name=file.Name,Folder=item.Key,Modified=file.LastWriteTimeUtc});

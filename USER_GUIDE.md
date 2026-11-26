@@ -3,7 +3,7 @@
 MD/TXT EasyViewer opens Markdown and text files on Windows. Microsoft Edge is required.
 
 1. Launch the app to browse the desktop, or open an MD or TXT file with it. Its folder appears in the sidebar.
-2. Select folders and files in the sidebar; select `..` to move to the parent folder. The search box finds Markdown and TXT files by name across the Windows Search index. Clear the search to return to the folder list.
+2. Select folders and files in the sidebar; select `..` to move to the parent folder. The search box finds Markdown, TXT and PDF files by name across the Windows Search index, and also looks through the current folder, Desktop, Documents, Downloads and folders you visited, so unindexed drives are covered. Several words must all appear in the name. Paste a folder or file path to open that location. Opening a result keeps the results so you can open more; the folder button next to a result shows its folder instead. Clear the search (×, Esc or deleting the text) to return to the folder you started from.
 3. Use the sidebar button to collapse or expand it. Hover at the left edge for a temporary peek, or drag the sidebar border to change its width. The collapsed state is saved.
 4. Use the **document menu** beside Reading mode to choose an external editor. Add or remove applications in Settings → External editors. Changes saved in the editor are checked approximately every two seconds while the document is visible.
 5. Tabs are enabled by default for new users. A regular file click replaces the current tab; Ctrl-click or middle-click opens another tab. Opening a document already in a tab switches to it.
@@ -17,7 +17,7 @@ The viewer supports a subset of Markdown and LaTeX-style math, including `$x^2$`
 
 Markdown and TXT open ready to type. Toggle Reading mode to lock the current tab against typing. Toggle it again to resume with your unsaved changes. Ctrl+S saves. A dot marks unsaved tabs. Saving preserves supported UTF-8/UTF-16 encoding and line endings, and leaves the previous file as `.easyviewer.bak`. External saves are checked about every two seconds while the document is visible. If no local edits are pending, the open document refreshes. If there are unsaved edits, the app keeps them and shows a conflict with a Reload from disk option. Editing supports files up to 8 MB; unsupported encodings remain read-only.
 
-Files opened while the primary app is running appear as tabs. Save before dragging a tab vertically out of its bar to detach it; Settings also provides Separate window. Drop a PDF to open an in-app PDF dialog. Settings includes the Windows default-app page and a configurable Discord invite. No public Discord channel has been configured yet.
+Files opened while the primary app is running appear as tabs. Save before dragging a tab vertically out of its bar to detach it; Settings also provides Separate window. Drop Markdown or TXT files onto the window to read them in read-only tabs (Windows does not give the app their location, so use Open document to edit). Drop a PDF to open an in-app PDF dialog. Settings includes the Windows default-app page and a configurable Discord invite. No public Discord channel has been configured yet.
 
 Install and update through [Microsoft Store](https://apps.microsoft.com/detail/9NH6VL2C69ZL); uninstall through Windows Apps settings. Close and save documents before updating or removing the app.
 

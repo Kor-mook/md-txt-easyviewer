@@ -80,7 +80,7 @@ Priority order is retained below. As of 2026-11-18, implementation and validatio
 8. **[Implemented] Settings layout:** Reorganize the Settings screen for a cleaner layout.
 9. **[Incremental support tested] Markdown and LaTeX support:** Expand syntax support and address rendering errors.
 10. **[Implemented / manual validation pending] Default app settings shortcut:** Add a shortcut in Settings to Windows default app settings for `.md` and `.txt` files.
-11. **[Implemented / drop path tested] PDF drag and drop:** Open PDF files by dragging and dropping them into the app.
+11. **[Implemented / drop path tested] Drag and drop:** Drop PDF files to open them in the app, and Markdown or TXT files to read them in read-only tabs.
 12. **[App link implemented / channel not created] Discord feedback channel:** Create a Discord channel for feedback and add a linking icon in Settings.
 
 Windows-wide search only covers files indexed by Windows Search. Markdown and LaTeX support are currently incomplete; unsupported equations are displayed as source.
