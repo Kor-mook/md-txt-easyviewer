@@ -334,3 +334,36 @@ dialog[open]::backdrop { animation: backdrop-enter var(--motion-dialog) ease; }
 @keyframes outline-in {from{opacity:0;transform:translateX(3px) scale(.985)}to{opacity:1;transform:none}}
 @media(prefers-reduced-motion:reduce){#outlinePanel:popover-open,#outlineToggle::before{animation:none;transition:none}}
 @media print {#outline,#outlinePanel{display:none!important}}
+
+/* Dropping files: overlay while dragging, toast for notices, and the read-only look of a dropped document. */
+#dropOverlay {
+    position:absolute;left:0;right:0;bottom:0;top:var(--drop-top,34px);z-index:6;display:flex;padding:12px;
+    background:color-mix(in srgb,var(--bg) 78%,transparent);pointer-events:none;animation:drop-overlay-in 120ms ease-out;
+}
+#dropOverlay[hidden] {display:none;}
+.drop-overlay-box {
+    flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;
+    border:2px dashed var(--accent);border-radius:14px;color:var(--accent);
+    background:color-mix(in srgb,var(--accent) 7%,transparent);
+}
+.drop-overlay-box strong {font-size:19px;font-weight:600;}
+.drop-overlay-box span {font-size:12px;color:var(--muted);}
+body.file-dragging .pdf-frame {pointer-events:none;}
+#dropToast {
+    position:fixed;inset:auto;left:50%;bottom:28px;transform:translateX(-50%);margin:0;max-width:min(560px,calc(100vw - 32px));
+    padding:10px 18px;border:1px solid var(--border);border-radius:10px;background:var(--side);color:var(--text);
+    font-size:13px;line-height:1.5;text-align:center;overflow:visible;box-shadow:0 8px 24px #0003;
+}
+#dropToast:popover-open {animation:drop-toast-in 160ms ease-out;}
+@keyframes drop-overlay-in {from {opacity:0;}}
+@keyframes drop-toast-in {from {opacity:0;transform:translate(-50%,6px);}}
+.dropped-document .path {display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;}
+.dropped-name {color:var(--text);font-weight:600;}
+.dropped-badge {
+    padding:1px 9px;border:1px solid var(--accent);border-radius:999px;color:var(--accent);font-size:11px;font-weight:600;
+    background:color-mix(in srgb,var(--accent) 9%,transparent);
+}
+.dropped-hint {color:var(--muted);}
+.tab.dropped-tab>button:first-child {font-style:italic;}
+.editor-menu-note {padding:8px 10px 4px;font-size:12px;line-height:1.5;color:var(--muted);}
+@media print {#dropOverlay,#dropToast {display:none!important;}}

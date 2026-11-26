@@ -5,6 +5,9 @@ Object.assign(englishFallback,{"app_info": "About this app", "current_version": 
 Object.assign(englishFallback,{"build_label": "Build", "update_required": "Update needed", "new_update": "An update is available", "add_editor": "Add", "remove_editor": "Remove", "manage_editors": "Manage external editors", "editor_select": "External editors", "external_editor_menu": "External editors", "default_apps": "Windows default apps", "separate_window": "Open in separate window", "feedback_invite": "Discord feedback invite link", "store_open_failed": "Could not open the Store page."});
 Object.assign(englishFallback,{outline_title:'Contents',print_share:'Print and share',share_copy_prompt:'Windows sharing is unavailable. Copy the file so you can paste it into an email or chat?',share_file:'Share file…',document_actions:'Document actions',share_save_first:'Save your changes before sharing the file.',share_error:'Could not open file sharing.'});
 const drafts=new Map();
+// Files dropped from Explorer have no path on disk. They live in memory as read-only tabs named "dropped:/<name>".
+const DROP_PREFIX='dropped:/',droppedDocs=new Map();
+function isDropPath(path){return typeof path==='string'&&path.startsWith(DROP_PREFIX);}
 const label=(ko,en)=>selectedLanguage==='ko'?ko:en;
 const keyOf=path=>path.replace(/\\/g,'/').toLowerCase();
 const dirty=d=>d && d.text!==d.base;
@@ -238,7 +241,7 @@ openFile=async function(path,record=true,anchor='',newTab=false){
 };
 const originalUpdateNavigation=updateNavigation;
 updateNavigation=function(){originalUpdateNavigation();updateReadingButton(draftFor(activeDocument));markDrafts();for(const tab of $('tabs').children){const path=tab.firstElementChild.title,close=tab.lastElementChild,action=close.onclick;close.onclick=()=>{const d=draftFor(path);if(d&&d.saving){alert(label('저장이 끝날 때까지 기다려 주세요.','Wait for saving to finish.'));return;}if(dirty(d)&&!confirm(label('저장하지 않은 변경을 버리고 탭을 닫을까요?','Discard unsaved changes and close this tab?')))return;drafts.delete(keyOf(path));action();};tab.draggable=true;let startY=0;tab.addEventListener('dragstart',e=>{startY=e.screenY;e.dataTransfer.setData('text/plain',path);});tab.addEventListener('dragend',e=>{if(e.dataTransfer.dropEffect==='none'&&Math.abs(e.screenY-startY)>90)detachDocument(path);});}};
-async function detachDocument(path){const d=draftFor(path);if(dirty(d)||d?.saving){alert(label('창을 분리하기 전에 변경 내용을 저장하세요.','Save your changes before detaching.'));return;}try{const r=await fetch('detach',{method:'POST',body:path});if(!r.ok)throw Error();if(dirty(draftFor(path))||draftFor(path)?.saving)return;const tab=[...$('tabs').children].find(tab=>tab.firstElementChild.title===path);if(tab)tab.lastElementChild.click();}catch{alert(label('별도 창을 열지 못했습니다.','Could not open a separate window.'));}}
+async function detachDocument(path){if(isDropPath(path)){showToast(label('끌어 놓은 파일은 별도 창으로 열 수 없어요.','Dropped files cannot be opened in a separate window.'));return;}const d=draftFor(path);if(dirty(d)||d?.saving){alert(label('창을 분리하기 전에 변경 내용을 저장하세요.','Save your changes before detaching.'));return;}try{const r=await fetch('detach',{method:'POST',body:path});if(!r.ok)throw Error();if(dirty(draftFor(path))||draftFor(path)?.saving)return;const tab=[...$('tabs').children].find(tab=>tab.firstElementChild.title===path);if(tab)tab.lastElementChild.click();}catch{alert(label('별도 창을 열지 못했습니다.','Could not open a separate window.'));}}
 window.addEventListener('beforeunload',e=>{if([...drafts.values()].some(d=>dirty(d)||d.saving)){e.preventDefault();e.returnValue='';}});
 document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();const d=draftFor(activeDocument);if(d)saveDraft(activeDocument,d);}},true);
 const documentActions=document.createElement('div');documentActions.className='document-actions';
@@ -264,7 +267,18 @@ async function openEditorMenu(){
  heading(t('print_share'));
  const print=action(t('print'),()=>window.print());
  print.id='printDocument';print.title=t('print_title');
- action(t('share_file'),shareCurrentFile).id='shareDocument';
+ const share=action(t('share_file'),shareCurrentFile);
+ share.id='shareDocument';
+ if(isDropPath(activeDocument)){
+    // No file on disk: only printing makes sense.
+    share.disabled=true;
+    const note=document.createElement('div');
+    note.className='editor-menu-note';
+    note.textContent=label('끌어 놓은 파일은 공유하거나 외부 편집기로 열 수 없어요. 편집하려면 문서 열기로 여세요.','Dropped files cannot be shared or opened in an external editor. Use Open document to edit.');
+    editorMenu.append(note);
+    positionEditorMenu();print.focus();
+    return;
+ }
  heading(t('external_editor_menu'));
  positionEditorMenu();print.focus();
  try{
@@ -281,6 +295,7 @@ async function openEditorMenu(){
 }
 async function shareCurrentFile(){
  const path=activeDocument;
+ if(isDropPath(path)){showToast(label('끌어 놓은 파일은 공유할 수 없어요. 편집하려면 문서 열기로 여세요.','Dropped files cannot be shared. Use Open document to open the file itself.'));return;}
  const draft=draftFor(path);
  if(dirty(draft)||draft?.saving){alert(t('share_save_first'));return;}
  try{
@@ -314,7 +329,8 @@ localizeUI=function(){
     if(toolbarLanguage!==selectedLanguage){
         toolbarLanguage=selectedLanguage;
         const draft=draftFor(activeDocument);
-        if(draft&&$('inlineEditTools')){
+        if(isDropPath(activeDocument))showDropped(activeDocument,{keepScroll:true});
+        else if(draft&&$('inlineEditTools')){
             const scroll=$('main').scrollTop;
             showDraft(activeDocument,draft,{location:draft.editor?.location()});
             $('main').scrollTop=scroll;
@@ -385,5 +401,262 @@ async function pollWorkspace() {
 }
 window.addEventListener('focus', pollWorkspace);
 setInterval(pollWorkspace,1500);
-document.addEventListener('dragover',e=>{if([...e.dataTransfer.types].includes('Files'))e.preventDefault();});
-document.addEventListener('drop',e=>{const pdfs=[...e.dataTransfer.files].filter(f=>/\.pdf$/i.test(f.name));if(!e.dataTransfer.files.length)return;e.preventDefault();if(!pdfs.length){alert(label('PDF 파일을 끌어다 놓으세요.','Drop a PDF file.'));return;}for(const file of pdfs){const url=URL.createObjectURL(file),dialog=document.createElement('dialog');dialog.className='pdf-dialog';const title=document.createElement('strong');title.textContent=file.name;const close=document.createElement('button');close.textContent=label('닫기','Close');close.onclick=()=>dialog.close();const frame=document.createElement('iframe');frame.title=file.name;frame.src=url;dialog.append(title,close,frame);dialog.addEventListener('close',()=>{URL.revokeObjectURL(url);dialog.remove();});document.body.append(dialog);dialog.showModal();}});
+// ---- Dropped files ---------------------------------------------------------
+// Browsers hide the real path of a dropped file, so Markdown and TXT files are shown from their contents
+// as read-only tabs that live only in memory. PDFs keep their dialog.
+const dropDocumentPattern=/\.(md|markdown|mdown|txt)$/i,dropMaxBytes=8*1024*1024;
+const dropHint=()=>label('편집하려면 문서 열기로 여세요','Use Open document to edit');
+
+const dropToast=document.createElement('div');
+dropToast.id='dropToast';
+dropToast.setAttribute('popover','manual');
+dropToast.setAttribute('role','status');
+document.body.append(dropToast);
+let dropToastTimer=0;
+function showToast(message,duration=3000){
+    clearTimeout(dropToastTimer);
+    dropToast.textContent=message;
+    if(!dropToast.matches(':popover-open'))dropToast.showPopover();
+    dropToastTimer=setTimeout(()=>{if(dropToast.matches(':popover-open'))dropToast.hidePopover();},duration);
+}
+
+const dropOverlay=document.createElement('div');
+dropOverlay.id='dropOverlay';
+dropOverlay.hidden=true;
+dropOverlay.setAttribute('aria-hidden','true');
+dropOverlay.innerHTML='<div class="drop-overlay-box"><strong></strong><span>Markdown · TXT · PDF</span></div>';
+document.querySelector('.workspace').append(dropOverlay);
+let dropHideTimer=0,dropWatchdog=0;
+function hasFiles(event){return !!event.dataTransfer&&[...(event.dataTransfer.types||[])].includes('Files');}
+function showDropOverlay(){
+    clearTimeout(dropHideTimer);
+    clearTimeout(dropWatchdog);
+    // dragover repeats while the pointer stays inside; silence means the drag ended somewhere we cannot see.
+    dropWatchdog=setTimeout(hideDropOverlay,1500);
+    if(!dropOverlay.hidden)return;
+    dropOverlay.firstElementChild.firstElementChild.textContent=label('여기에 놓아 열기','Drop here to open');
+    dropOverlay.style.setProperty('--drop-top',$('main').offsetTop+'px');
+    dropOverlay.hidden=false;
+    document.body.classList.add('file-dragging');
+}
+function hideDropOverlay(){
+    clearTimeout(dropHideTimer);
+    clearTimeout(dropWatchdog);
+    dropOverlay.hidden=true;
+    document.body.classList.remove('file-dragging');
+}
+// Only real files raise the overlay: dragging a tab (text/plain) must stay silent.
+document.addEventListener('dragenter',e=>{if(!hasFiles(e))return;e.preventDefault();showDropOverlay();},true);
+document.addEventListener('dragover',e=>{
+    if(!hasFiles(e))return;
+    e.preventDefault();
+    try{e.dataTransfer.dropEffect='copy';}catch{}
+    showDropOverlay();
+},true);
+document.addEventListener('dragleave',e=>{
+    if(dropOverlay.hidden)return;
+    // Moving between child elements reports the new element; leaving the window reports none.
+    if(e.relatedTarget&&document.documentElement.contains(e.relatedTarget))return;
+    clearTimeout(dropHideTimer);
+    dropHideTimer=setTimeout(hideDropOverlay,100);
+},true);
+window.addEventListener('dragend',hideDropOverlay);
+document.addEventListener('keydown',e=>{if(e.key==='Escape')hideDropOverlay();});
+
+function decodeDropped(buffer){
+    const bytes=new Uint8Array(buffer);
+    if(bytes[0]===0xFF&&bytes[1]===0xFE)return new TextDecoder('utf-16le').decode(bytes);
+    if(bytes[0]===0xFE&&bytes[1]===0xFF)return new TextDecoder('utf-16be').decode(bytes);
+    // UTF-8 (with or without BOM) is the default. Text that is not valid UTF-8 is most likely a legacy Korean file.
+    try{return new TextDecoder('utf-8',{fatal:true}).decode(bytes);}
+    catch{
+        try{return new TextDecoder('euc-kr').decode(bytes);}
+        catch{return new TextDecoder('utf-8').decode(bytes);}
+    }
+}
+
+function leaveActiveDocument(){
+    openSequence++;
+    const previous=draftFor(activeDocument);
+    if(previous){
+        if(previous.editor)previous.caret=previous.editor.location(true);
+        previous.editor=null;
+    }
+    updateReadingButton(null);
+}
+
+function droppedShown(path){return [...$('main').querySelectorAll('.dropped-document')].some(page=>page.dataset.dropKey===keyOf(path));}
+function showDropped(path,{newTab=false,keepScroll=false}={}){
+    const key=keyOf(path),doc=droppedDocs.get(key);
+    if(!doc)return false;
+    leaveActiveDocument();
+    const scroll=$('main').scrollTop;
+    lastContent=null;
+    forceOriginal=false;
+    registerDocument(doc.path,newTab);
+    if(keyOf(activeDocument)!==key)activeDocument=doc.path;
+    // Relative links and images resolve against "current"; nothing is registered under a dropped path, so they stay unresolved.
+    current=activeDocument;
+    const page=document.createElement('div');
+    page.className='document dropped-document'+(isPlainText(doc.path)?' text-document':'');
+    page.dataset.dropKey=key;
+    const bar=document.createElement('div');
+    bar.className='path';
+    const name=document.createElement('span');
+    name.className='dropped-name';
+    name.textContent=doc.name;
+    const badge=document.createElement('span');
+    badge.className='dropped-badge';
+    badge.textContent=label('끌어 놓은 파일 · 읽기 전용','Dropped file · Read only');
+    badge.title=dropHint();
+    const hint=document.createElement('span');
+    hint.className='dropped-hint';
+    hint.textContent=dropHint();
+    bar.append(name,badge,hint);
+    const article=document.createElement('article');
+    try{article.innerHTML=renderDocumentContent(doc.path,doc.text);}
+    catch(error){article.textContent=t('read_error')+error.message;}
+    page.append(bar,article);
+    $('main').replaceChildren(page);
+    $('main').scrollTop=keepScroll?scroll:0;
+    drawTree();
+    // A new tab may sit beyond the visible part of a crowded tab strip.
+    $('tabs').querySelector('.tab.active')?.scrollIntoView({block:'nearest',inline:'nearest'});
+    return true;
+}
+
+function openDroppedDocuments(items){
+    if(!items.length)return;
+    const previous=draftFor(activeDocument);
+    // A tab with unsaved edits must survive: never replace it when tabs are off.
+    if(dirty(previous)||previous?.saving)tabsEnabled=true;
+    // Dropping the file that is already on screen again refreshes it in place.
+    const reopening=droppedShown(DROP_PREFIX+items[0].name.replace(/[\\/]/g,'_'));
+    leaveActiveDocument();
+    let last='';
+    for(const item of items){
+        const safeName=item.name.replace(/[\\/]/g,'_'),path=DROP_PREFIX+safeName;
+        droppedDocs.set(keyOf(path),{path,name:safeName,text:item.text,size:item.size});
+        registerDocument(path,true);
+        last=path;
+    }
+    // Several files open as several tabs; the last one is shown.
+    showDropped(last,{keepScroll:items.length===1&&reopening});
+}
+
+function openDroppedPdf(file){
+    const url=URL.createObjectURL(file),dialog=document.createElement('dialog');
+    dialog.className='pdf-dialog';
+    const title=document.createElement('strong');
+    title.textContent=file.name;
+    const close=document.createElement('button');
+    close.textContent=label('닫기','Close');
+    close.onclick=()=>dialog.close();
+    const frame=document.createElement('iframe');
+    frame.title=file.name;
+    frame.src=url;
+    dialog.append(title,close,frame);
+    dialog.addEventListener('close',()=>{URL.revokeObjectURL(url);dialog.remove();});
+    document.body.append(dialog);
+    dialog.showModal();
+}
+
+async function handleDroppedFiles(list){
+    const docs=[],pdfs=[],tooLarge=[];
+    let skipped=0;
+    for(const file of list){
+        if(/\.pdf$/i.test(file.name))pdfs.push(file);
+        else if(dropDocumentPattern.test(file.name)){
+            if(file.size>dropMaxBytes)tooLarge.push(file.name);else docs.push(file);
+        }else skipped++;
+    }
+    const unsupportedOnly=skipped>0&&!docs.length&&!pdfs.length&&!tooLarge.length;
+    const opened=[];
+    for(const file of docs){
+        try{opened.push({name:file.name,size:file.size,text:decodeDropped(await file.arrayBuffer())});}
+        catch{skipped++;}
+    }
+    openDroppedDocuments(opened);
+    for(const file of pdfs)openDroppedPdf(file);
+    const messages=[];
+    if(tooLarge.length){
+        const more=tooLarge.length-1;
+        messages.push(label('8MB를 넘는 문서는 열 수 없어요: '+tooLarge[0]+(more?' 외 '+more+'개':''),
+            'Documents over 8 MB cannot be opened: '+tooLarge[0]+(more?' and '+more+' more':'')));
+    }
+    if(unsupportedOnly)messages.push(label('Markdown, TXT, PDF 파일을 놓을 수 있어요','You can drop Markdown, TXT, or PDF files'));
+    else if(skipped)messages.push(label(skipped+'개 파일은 열 수 없어 건너뛰었어요',skipped===1?'Skipped 1 file that cannot be opened':'Skipped '+skipped+' files that cannot be opened'));
+    if(messages.length)showToast(messages.join(' · '));
+}
+
+document.addEventListener('drop',e=>{
+    hideDropOverlay();
+    const files=e.dataTransfer?[...e.dataTransfer.files]:[];
+    if(!files.length)return;
+    e.preventDefault();
+    e.stopPropagation();
+    if(!$('tutorialLayer').hidden)return;
+    handleDroppedFiles(files).catch(()=>showToast(label('파일을 열지 못했어요.','Could not open the dropped files.')));
+},true);
+
+// Dropped tabs are not backed by the server: keep them out of open-tab and keep-document.
+const dropAbsoluteDocument=absoluteDocument;
+absoluteDocument=function(path){return isDropPath(path)?path:dropAbsoluteDocument(path);};
+const dropRegisterDocument=registerDocument;
+registerDocument=function(path,newTab=false){
+    // Opening a file next to a dropped tab must not replace it: its content cannot be reopened from disk.
+    if(isDropPath(activeDocument)&&!isDropPath(path))newTab=true;
+    return dropRegisterDocument(path,newTab);
+};
+const dropGoDocument=goDocument;
+goDocument=async function(path,fromHistory){
+    if(!isDropPath(path))return dropGoDocument(path,fromHistory);
+    if(!droppedDocs.has(keyOf(path))){
+        showToast(label('닫은 파일은 다시 열 수 없어요. 파일을 다시 끌어 놓으세요.','This dropped file was closed. Drop it again to reopen it.'));
+        return;
+    }
+    navSuppressed=fromHistory;
+    try{showDropped(path);}
+    finally{navSuppressed=false;}
+};
+function pruneDroppedDocs(){
+    for(const key of [...droppedDocs.keys()]){
+        if(desktopMode?openTabs.some(tab=>keyOf(tab)===key):keyOf(activeDocument)===key)continue;
+        // Closing the tab frees the text, and back/forward can no longer point at it.
+        droppedDocs.delete(key);
+        const kept=nav.slice(0,navIndex+1).filter(item=>keyOf(item)!==key).length;
+        nav=nav.filter(item=>keyOf(item)!==key);
+        navIndex=nav.length?Math.max(0,kept-1):-1;
+    }
+}
+const dropUpdateNavigation=updateNavigation;
+updateNavigation=function(){
+    dropUpdateNavigation();
+    pruneDroppedDocs();
+    for(const tab of $('tabs').children){
+        const dropped=isDropPath(tab.firstElementChild.title);
+        tab.classList.toggle('dropped-tab',dropped);
+        if(dropped)tab.draggable=false;
+    }
+};
+function installDropHooks(){
+    if(typeof keepActiveDocument!=='function')return;
+    const originalKeep=keepActiveDocument;
+    keepActiveDocument=async function(){
+        if(!isDropPath(activeDocument))return originalKeep();
+        // loadManifest cleared "current" for the new folder; the dropped tab does not depend on the folder.
+        if(!droppedDocs.has(keyOf(activeDocument))){
+            activeDocument='';current='';
+            $('main').innerHTML='<div class="welcome"><h1>'+esc(t('open_doc_heading'))+'</h1></div>';
+            updateNavigation();
+            return;
+        }
+        current=activeDocument;
+        lastContent=null;
+        if(droppedShown(activeDocument))return;
+        showDropped(activeDocument);
+    };
+}
+// desktop-startup.js is appended after this file, so its functions exist only once parsing has finished.
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',installDropHooks);
+else installDropHooks();
