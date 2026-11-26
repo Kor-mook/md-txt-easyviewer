@@ -26,11 +26,13 @@ async function keepActiveDocument() {
     }
 }
 
-async function loadManifest(data, newTab = false, fromFolderHistory = false) {
+// afterList runs right after the folder list is drawn, before the initial document finishes opening.
+async function loadManifest(data, newTab = false, fromFolderHistory = false, afterList = null) {
     ++manifestVersion;
     desktopMode = true;
     $('searchBox').hidden = false;
-    if (!fromFolderHistory) recordFolder(data.root);
+    // While a search is open the sidebar is not navigating folders, so opened results must not add folder history.
+    if (!fromFolderHistory && !searchOrigin) recordFolder(data.root);
     maybeStartTutorial();
     desktopDirectories = data.directories || [];
     desktopCanUp = data.canUp;
@@ -44,6 +46,7 @@ async function loadManifest(data, newTab = false, fromFolderHistory = false) {
     $('scanNote').hidden = !data.truncated;
     $('scanNote').textContent = 'Some folders are not shown. Open a closer folder.';
     drawTree();
+    if (afterList) afterList();
 
     if (files.has(data.initial)) await openFile(data.initial, false, '', newTab);
     else if (activeDocument) await keepActiveDocument();
@@ -75,7 +78,15 @@ async function openStartupDocument() {
 async function navigateDesktop(route, body, errorKey) {
     try {
         const response = await desktopResponse(route, {method: 'POST', body});
-        if (response.status !== 204) await loadManifest(await response.json());
+        if (response.status !== 204) {
+            const manifest = await response.json();
+            // Choosing another folder or document by hand ends the search instead of returning to its start folder.
+            if (searchOrigin) {
+                resetSearchState();
+                $('search').value = '';
+            }
+            await loadManifest(manifest);
+        }
     } catch {
         alert(t(errorKey));
     }
