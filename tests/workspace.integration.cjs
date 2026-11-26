@@ -10,6 +10,11 @@ fs.writeFileSync(path.join(dir,'outline.md'),Array.from({length:10},(_,i)=>'#'.r
 const exe=path.resolve(process.argv[2]||'build/viewer/MarkdownViewer.exe');let server,browser,ws;
 fs.writeFileSync(path.join(dir,'visual.md'),'&#x09;+ **사람** [링크](https://example.com)\n\n사진 ![점](dot.png) [문서](other.md)');
 fs.writeFileSync(path.join(dir,'dot.png'),Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aQz8AAAAASUVORK5CYII=','base64'));
+const searchTag='zq'+Math.random().toString(36).slice(2,8),nestedA=path.join(dir,'search-a'),nestedB=path.join(dir,'search-b'),nestedMany=path.join(dir,'search-many');
+for(const folder of [nestedA,nestedB,nestedMany,path.join(dir,'node_modules'),path.join(dir,'.git')])fs.mkdirSync(folder);
+const searchFiles=[[path.join(dir,searchTag+'_상세_워크플로우.md'),'2021'],[path.join(dir,'alpha_'+searchTag+'_first.md'),'2010'],[path.join(nestedA,searchTag+'_alpha beta.txt'),'2024'],[path.join(nestedA,searchTag+'_alpha only.md'),'2020'],[path.join(nestedB,searchTag+'_beta 100%[final].md'),'2022'],[path.join(dir,'node_modules',searchTag+'_skipped.md'),'2020'],[path.join(dir,'.git',searchTag+'_hidden.md'),'2020'],[path.join(dir,searchTag+'_image.png'),'2020']];
+for(const [file,year] of searchFiles){fs.writeFileSync(file,'# '+path.basename(file));fs.utimesSync(file,new Date(year+'-06-01T00:00:00Z'),new Date(year+'-06-01T00:00:00Z'));}
+for(let i=0;i<230;i++)fs.writeFileSync(path.join(nestedMany,'many'+searchTag+'_'+i+'.md'),'x');
 (async()=>{try{
 server=cp.spawn(exe,[doc,'--test-server'],{env:{...process.env,MDTX_TEST_HOME:settings},windowsHide:true});
 let endpoint;for(let i=0;i<100;i++){const file=fs.readdirSync(settings).find(f=>f.startsWith('instance-'));if(file){endpoint=fs.readFileSync(path.join(settings,file),'utf8');break;}await sleep(100);}assert.ok(endpoint,'server started');
@@ -52,23 +57,159 @@ assert.equal(JSON.parse(fs.readFileSync(path.join(settings,'settings.json'),'utf
 assert.equal(await evaluate('document.getElementById("searchBox").hidden'),false);
 assert.equal(await evaluate('document.getElementById("search").placeholder'),'Search files');
 assert.equal(await evaluate('document.querySelectorAll("#searchScope,#enableIndexSearch").length'),0);
-await evaluate(`window.savedSearchFetch=window.fetch;
-window.searchRequests=[];
-window.fetch=async (url,options)=>{
-  if(url!=="index-search")return window.savedSearchFetch(url,options);
-  window.searchRequests.push(options.body);
-  return new Response(JSON.stringify([{id:"test-hit",name:"remote.md",path:"C:/outside-current-folder/remote.md"}]));
+// --- Search: server API (file system fallback, literal matching, AND terms, pasted paths, limits) ---
+const searchApi=async(query,folder)=>{const response=await fetch(endpoint+'index-search',{method:'POST',body:JSON.stringify(folder?{query,folder}:{query})});assert.equal(response.status,200,'search '+query);return response.json();};
+const resultNames=data=>data.results.map(item=>item.name);
+{
+  let data=await searchApi(searchTag+'_상세_워크플로우');
+  assert.deepEqual(resultNames(data),[searchTag+'_상세_워크플로우.md'],'underscores in the name are matched literally');
+  assert.equal(typeof data.indexAvailable,'boolean');assert.equal(typeof data.truncated,'boolean');
+  assert.equal(data.results[0].kind,'file');assert.equal(data.results[0].path,path.join(dir,searchTag+'_상세_워크플로우.md'));assert.equal(data.results[0].folder,dir);
+  assert.deepEqual(resultNames(await searchApi(searchTag+'_상세_워크플로우.md')),[searchTag+'_상세_워크플로우.md'],'the extension is part of the compared name');
+  assert.deepEqual(resultNames(await searchApi('워크플로우.MD '+searchTag.toUpperCase())),[searchTag+'_상세_워크플로우.md'],'terms are case-insensitive and all required');
+  assert.deepEqual(resultNames(await searchApi(searchTag+' ALPHA beta')),[searchTag+'_alpha beta.txt'],'every space-separated term must match');
+  assert.deepEqual(resultNames(await searchApi('100%[final] '+searchTag)),[searchTag+'_beta 100%[final].md'],'% and [ are literal');
+  assert.deepEqual(resultNames(await searchApi(searchTag+'_[final]')),[],'brackets are not wildcard sets');
+  assert.deepEqual(resultNames(await searchApi(searchTag+'_skipped')),[],'node_modules is skipped');
+  assert.deepEqual(resultNames(await searchApi(searchTag+'_hidden')),[],'.git is skipped');
+  assert.deepEqual(resultNames(await searchApi(searchTag+'_image')),[],'only document types are returned');
+  assert.deepEqual(resultNames(await searchApi('alpha '+searchTag)),['alpha_'+searchTag+'_first.md',searchTag+'_alpha beta.txt',searchTag+'_alpha only.md'],'names that start with the query first, then newest first');
+  const many=await searchApi('many'+searchTag);
+  assert.equal(many.results.length,200);assert.equal(many.truncated,true,'the scan reports that it stopped at its limit');
+  const file=await searchApi('"'+other+'"');
+  assert.equal(file.results.length,1);assert.deepEqual([file.results[0].location,file.results[0].kind,file.results[0].path],[true,'file',other],'a pasted file path is quoted-safe and listed first');
+  const place=await searchApi(nestedA);
+  assert.deepEqual([place.results[0].location,place.results[0].kind,place.results[0].path],[true,'folder',nestedA]);
+  assert.deepEqual((await searchApi(path.join(dir,'missing-'+searchTag+'.md'))).results,[],'a path that does not exist is searched as text');
+  for(const body of ['','not json',JSON.stringify({query:'   '}),JSON.stringify({query:'x'.repeat(257)})])assert.equal((await fetch(endpoint+'index-search',{method:'POST',body})).status,400,'invalid search request');
+  assert.equal((await fetch(endpoint+'index-search',{method:'POST',headers:{Origin:'https://example.com'},body:JSON.stringify({query:'x'})})).status,403);
+  assert.equal((await fetch(endpoint+'index-open',{method:'POST',body:'missing'})).status,404);
+  assert.equal((await fetch(endpoint+'index-folder',{method:'POST',body:'missing'})).status,404);
+}
+console.log('Search API checks passed: literal _ % [ matching, extension, AND terms, ordering, skipped folders, result limit, pasted paths and request validation.');
+
+// --- Search: sidebar UI ---
+await send('Emulation.setFocusEmulationEnabled',{enabled:true});
+const typeInSearch=async text=>{await evaluate('$("search").focus()');await send('Input.insertText',{text});};
+const pressKey=async(key,code,vk,text)=>{const base={key,code,windowsVirtualKeyCode:vk,nativeVirtualKeyCode:vk};await send('Input.dispatchKeyEvent',{type:text?'keyDown':'rawKeyDown',...base,...(text?{text}:{})});await send('Input.dispatchKeyEvent',{type:'keyUp',...base});};
+const clickAt=async(x,y)=>{await send('Input.dispatchMouseEvent',{type:'mouseMoved',x,y});await send('Input.dispatchMouseEvent',{type:'mousePressed',x,y,button:'left',clickCount:1});await send('Input.dispatchMouseEvent',{type:'mouseReleased',x,y,button:'left',clickCount:1});};
+const centerOf=async selector=>evaluate(`(()=>{const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2,w:r.width,h:r.height}})()`);
+await evaluate('applyLocale("en");applyTheme(false)');
+assert.equal(await evaluate('getComputedStyle($("searchClear")).visibility'),'hidden','clear button is hidden while the box is empty');
+assert.equal(await evaluate('document.querySelectorAll(".search-wrap > .search-icon").length'),1,'magnifier icon');
+await send('Emulation.setDeviceMetricsOverride',{width:900,height:330,deviceScaleFactor:1,mobile:false});
+assert.ok(await evaluate('$("tree").scrollHeight>$("tree").clientHeight+120'),'the folder list can scroll in the short window');
+const originRoot=await evaluate('root');
+assert.equal(originRoot.toLowerCase(),dir.toLowerCase());
+const crossFolderRestore=async clear=>{
+  await evaluate('$("tree").scrollTop=100');
+  const saved=await evaluate('$("tree").scrollTop');assert.ok(saved>40,'scrolled before searching');
+  await typeInSearch(searchTag+' beta');
+  await waitFor('document.querySelectorAll("#tree .index-row").length===2&&!document.querySelector("#tree .index-count").textContent.includes("Searching")');
+  await waitFor('getComputedStyle($("searchClear")).opacity==="1"');
+  const box=await centerOf('#searchClear');assert.ok(Math.abs(box.w-28)<.5&&Math.abs(box.h-28)<.5,'clear hit area is 28px');
+  assert.equal(await evaluate('getComputedStyle($("searchClear")).borderRadius'),'50%');
+  assert.deepEqual(await evaluate('[...document.querySelectorAll("#tree .index-name")].map(el=>el.textContent.slice(3))'),[searchTag+'_alpha beta.txt',searchTag+'_beta 100%[final].md']);
+  const history=await evaluate('folderHistory.length');
+  await evaluate('document.querySelectorAll("#tree .index-result")[0].dispatchEvent(new MouseEvent("click",{bubbles:true,ctrlKey:true}))');
+  await waitFor('activeDocument.toLowerCase().endsWith("alpha beta.txt")&&current==="'+searchTag+'_alpha beta.txt"');
+  assert.equal(await evaluate('root.toLowerCase()'),nestedA.toLowerCase(),'the server moved to the result folder');
+  assert.equal(await evaluate('$("search").value'),searchTag+' beta','the query survives opening a result');
+  assert.equal(await evaluate('document.querySelectorAll("#tree .index-row").length'),2,'the result list survives opening a result');
+  assert.deepEqual(await evaluate('[...document.querySelectorAll("#tree .index-result.active .index-name")].map(el=>el.textContent.slice(3))'),[searchTag+'_alpha beta.txt'],'the opened result is marked active');
+  await evaluate('document.querySelectorAll("#tree .index-result")[1].dispatchEvent(new MouseEvent("click",{bubbles:true,ctrlKey:true}))');
+  await waitFor('activeDocument.toLowerCase().endsWith("100%[final].md")&&root.toLowerCase()===('+JSON.stringify(nestedB.toLowerCase())+')');
+  assert.deepEqual(await evaluate('[...document.querySelectorAll("#tree .index-result.active .index-name")].map(el=>el.textContent.slice(3))'),[searchTag+'_beta 100%[final].md'],'results can be opened one after another');
+  assert.equal(await evaluate('folderHistory.length'),history,'opening results does not add folder history');
+  const tabs=await evaluate('openTabs.map(item=>item.toLowerCase())');assert.ok(tabs.some(item=>item.endsWith('alpha beta.txt'))&&tabs.some(item=>item.endsWith('100%[final].md')),'both results are open as tabs');
+  const active=await evaluate('activeDocument');
+  if(clear==='x'){const point=await centerOf('#searchClear');await clickAt(point.x,point.y);}
+  else if(clear==='esc')await pressKey('Escape','Escape',27);
+  else await evaluate('$("search").value="";$("search").dispatchEvent(new Event("input",{bubbles:true}))');
+  await waitFor('root.toLowerCase()===('+JSON.stringify(originRoot.toLowerCase())+')&&!!document.querySelector("#tree [data-path=\\"sample.md\\"]")');
+  assert.equal(await evaluate('$("search").value'),'');
+  assert.equal(await evaluate('document.querySelectorAll("#tree .index-row").length'),0,'results are gone');
+  await waitFor('Math.abs($("tree").scrollTop-'+saved+')<=1');
+  assert.equal(await evaluate('activeDocument'),active,'the current document is kept');
+  assert.deepEqual(await evaluate('openTabs.map(item=>item.toLowerCase())'),tabs,'open tabs are kept');
+  assert.equal(await evaluate('folderHistory.length'),history,'returning does not add folder history');
+  assert.equal(await evaluate('folderHistoryIndex'),history-1);
+  assert.equal(await evaluate('searchOrigin'),null);
+  if(clear!=='empty')assert.equal(await evaluate('document.activeElement.id'),'search','the box keeps focus after clearing');
 };
-const searchInput=document.getElementById("search");
-searchInput.value="remote";
-searchInput.dispatchEvent(new Event("input"));`);
-for(let i=0;i<40;i++){if(await evaluate('!!document.querySelector("[data-index-id=test-hit]")'))break;await sleep(50);}
-assert.deepEqual(await evaluate('window.searchRequests'),['remote']);
-assert.match(await evaluate('document.querySelector("#tree .index-path")?.textContent'),/outside-current-folder/);
-await evaluate('searchInput.value="";searchInput.dispatchEvent(new Event("input"));window.fetch=window.savedSearchFetch');
-assert.equal(await evaluate('document.querySelectorAll("#tree [data-index-id]").length'),0);
-assert.ok(await evaluate('!!document.querySelector("#tree [data-path=\\"sample.md\\"]")'));
-console.log('Search checks passed: Windows index request despite legacy folder preference, result outside current folder, and folder list restored after clearing.');
+await crossFolderRestore('x');
+await crossFolderRestore('esc');
+await crossFolderRestore('empty');
+// Esc: clears first, then leaves the box.
+await typeInSearch('zz');
+await waitFor('getComputedStyle($("searchClear")).opacity==="1"');
+await pressKey('Escape','Escape',27);
+assert.equal(await evaluate('$("search").value'),'');assert.equal(await evaluate('document.activeElement.id'),'search','first Esc only clears');
+await waitFor('getComputedStyle($("searchClear")).visibility==="hidden"');
+await pressKey('Escape','Escape',27);
+assert.notEqual(await evaluate('document.activeElement.id'),'search','second Esc leaves the box');
+// Enter opens the first result; a pasted folder path jumps to the folder; the folder button leaves the search.
+await typeInSearch(searchTag+'_상세');
+await waitFor('document.querySelectorAll("#tree .index-row").length===1');
+await pressKey('Enter','Enter',13,'\r');
+await waitFor('activeDocument.toLowerCase().endsWith("워크플로우.md")');
+assert.equal(await evaluate('$("search").value'),searchTag+'_상세');
+await evaluate('$("searchClear").click()');
+await waitFor('root.toLowerCase()===('+JSON.stringify(originRoot.toLowerCase())+')');
+await typeInSearch('"'+other+'"');
+await waitFor('document.querySelectorAll("#tree .index-row").length===1');
+assert.equal(await evaluate('document.querySelector("#tree .index-row").classList.contains("index-location")'),true);
+assert.equal(await evaluate('document.querySelector("#tree .index-name").textContent.trim().includes("Open this location")'),true);
+await evaluate('$("search").value="";$("search").dispatchEvent(new Event("input",{bubbles:true}))');
+await typeInSearch(nestedA);
+await waitFor('document.querySelectorAll("#tree .index-row").length===1&&document.querySelector("#tree .index-row .index-name").textContent.includes("📁")');
+assert.equal(await evaluate('document.querySelectorAll("#tree .index-folder").length'),0,'a folder location has no extra folder button');
+await pressKey('Enter','Enter',13,'\r');
+await waitFor('root.toLowerCase()===('+JSON.stringify(nestedA.toLowerCase())+')&&$("search").value===""');
+assert.equal(await evaluate('folderHistory.length'),2,'jumping to a pasted folder is a folder navigation');
+await evaluate('stepFolderNavigation(-1)');
+await waitFor('root.toLowerCase()===('+JSON.stringify(originRoot.toLowerCase())+')');
+await typeInSearch(searchTag+' beta');
+await waitFor('document.querySelectorAll("#tree .index-folder").length===2');
+await evaluate('document.querySelectorAll("#tree .index-folder")[1].click()');
+await waitFor('root.toLowerCase()===('+JSON.stringify(nestedB.toLowerCase())+')&&$("search").value===""');
+assert.ok(await evaluate('!!document.querySelector("#tree [data-path=\\"'+searchTag+'_beta 100%[final].md\\"]")'),'the folder button shows the result folder');
+assert.equal(await evaluate('folderHistory.length'),2);assert.equal(await evaluate('folderHistoryIndex'),1,'the folder button is a normal folder navigation');
+await evaluate('stepFolderNavigation(-1)');
+await waitFor('root.toLowerCase()===('+JSON.stringify(originRoot.toLowerCase())+')');
+// Index unavailable or partial results are explained without hiding the scan results.
+await evaluate(`window.savedSearchFetch=window.fetch;window.fetch=async(url,options)=>url==="index-search"?new Response(JSON.stringify({results:[{id:"test-hit",name:"remote.md",path:"C:/outside/remote.md",folder:"C:/outside",kind:"file",location:false}],truncated:true,indexAvailable:false})):window.savedSearchFetch(url,options);`);
+await typeInSearch('remote');
+await waitFor('document.querySelectorAll("#tree .index-note").length===2');
+assert.match(await evaluate('document.querySelector("#tree .index-path").textContent'),/outside/);
+await evaluate('$("search").value="";$("search").dispatchEvent(new Event("input",{bubbles:true}));window.fetch=window.savedSearchFetch');
+// Screenshots of the search box in both themes (clear button hovered).
+const captureSearchBox=async(dark,file,rowFile)=>{
+  await evaluate('applyTheme('+dark+')');
+  await typeInSearch(searchTag+' alpha');
+  await waitFor('document.querySelectorAll("#tree .index-row").length===3&&getComputedStyle($("searchClear")).opacity==="1"');
+  const point=await centerOf('#searchClear');await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:point.x,y:point.y});await sleep(250);
+  const area=await evaluate('(()=>{const a=document.querySelector("aside").getBoundingClientRect(),h=document.querySelector(".sidebar-head").getBoundingClientRect();return {x:a.left,y:h.top,width:a.width,height:Math.min(a.bottom-h.top,230)}})()');
+  const shot=await send('Page.captureScreenshot',{format:'png',clip:{...area,scale:2}});fs.writeFileSync(file,Buffer.from(shot.data,'base64'));
+  if(rowFile){const row=await centerOf('#tree .index-row:nth-child(3)');await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:row.x,y:row.y});await sleep(250);const hover=await send('Page.captureScreenshot',{format:'png',clip:{...area,scale:2}});fs.writeFileSync(rowFile,Buffer.from(hover.data,'base64'));}
+  await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:600,y:200});
+  await evaluate('$("search").value="";$("search").dispatchEvent(new Event("input",{bubbles:true}))');
+  await waitFor('root.toLowerCase()===('+JSON.stringify(originRoot.toLowerCase())+')');
+};
+fs.mkdirSync('build',{recursive:true});
+await captureSearchBox(false,'build/search-box-light.png','build/search-result-hover.png');
+await captureSearchBox(true,'build/search-box-dark.png');
+await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+assert.equal(await evaluate('getComputedStyle($("searchClear")).transitionDuration'),'0s','reduced motion turns the clear button transition off');
+await send('Emulation.setEmulatedMedia',{features:[{name:'forced-colors',value:'active'}]});
+await captureSearchBox(false,'build/search-box-contrast.png');
+await send('Emulation.setEmulatedMedia',{features:[]});
+await evaluate('applyTheme(false)');
+await send('Emulation.clearDeviceMetricsOverride');
+await evaluate('goDocument('+JSON.stringify(doc)+',false)');
+await waitFor('current==="sample.md"');
+await evaluate('openTabs=[activeDocument];updateNavigation()');
+console.log('Search UI checks passed: clear button visibility/click/Esc/focus, results kept while opening documents, origin folder and scroll restored by X, Esc and emptying, folder button, Enter, pasted paths and notices.');
 const version=fs.readFileSync(path.join(__dirname,'../src/store/AppxManifest.xml'),'utf8').match(/Version="([0-9.]+)"/)[1];
 const info=await (await fetch(endpoint+'app-info')).json();assert.equal(info.version,version);assert.equal(info.packaged,false);assert.equal(info.storeUrl,'https://apps.microsoft.com/detail/9NH6VL2C69ZL');
 assert.equal((await fetch(endpoint+'store-updates')).status,404,'GET must not launch Store');
