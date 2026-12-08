@@ -1,0 +1,19 @@
+name: 기능 제안 / Feature idea
+description: 있었으면 하는 기능이나 바꾸면 좋을 점 / Something you would like added or changed.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        어떤 아이디어든 환영해요! / Every idea is welcome!
+  - type: textarea
+    id: idea
+    attributes:
+      label: 어떤 기능이면 좋을까요? / What would you like?
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: 왜 필요한가요? / Why would it help?
+      description: 지금 불편한 점이나 쓰고 싶은 상황 / The problem or situation behind it.

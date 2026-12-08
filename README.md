@@ -11,6 +11,13 @@
 - **Add languages** — extend the interface with your own JSON language files.
 - **Plain TXT** — read and edit text files as written. Markdown files support formatted tables and equations.
 
+## Feedback welcome
+
+Every opinion helps: bugs, ideas, confusing screens, missing features, or simply what you liked. Feedback of any size is welcome, in Korean or English.
+
+- **Report a bug or suggest an idea:** [open an issue](https://github.com/Kor-mook/md-txt-easyviewer/issues/new/choose). Each issue gets its own number, so you can follow its progress.
+- **From inside the app:** use **Send feedback** in Settings. It reaches the developer directly, no GitHub account needed.
+
 ## Why this project?
 
 Reading a Markdown or text file should not require navigating an editor interface. This project explores a lightweight reading experience with nearby files readily available and saved edits reflected in the viewer.

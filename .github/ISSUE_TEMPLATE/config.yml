@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 앱에서 건의하기 / Send feedback from the app
+    url: https://apps.microsoft.com/detail/9NH6VL2C69ZL
+    about: "앱 설정의 건의하기로 보내면 GitHub 계정 없이 개발자에게 바로 전달돼요. / Use Send feedback in the app Settings, no GitHub account needed."
